@@ -32,6 +32,12 @@ status marks, a printed image in a sheet, the finished-pane ring after a look, `
   (`MAINTAINER_MANAGED_UPDATES`). The tab row keeps the fork's dashed "+".
 - **Telemetry:** upstream's daily ping is off on a `-dev` build by upstream's own rule, and this
   install's `.env` also sets `COLLIE_TELEMETRY=0`.
+- **Dependencies upgraded for security (2026-11-26):** both lockfiles moved to the newest releases the
+  7-day `minimumReleaseAge` allows, clearing every OSV finding in `web/bun.lock` but `glob` 11 and
+  `minimatch` 10 (build-time only, under `workbox-build` 7.4.1, which has no release past glob 11).
+  Held on purpose, so the next upstream merge meets no code change: `oxlint` 1.78.0, `@types/bun`
+  1.3.14, `lucide-react` 1.22.0, `sugar-high` 2.4.1, `jsdom` 29, `msw` 2. On a lockfile conflict at
+  the next merge, take upstream's lockfile and re-run `bun update` in each tree.
 
 ## On top of 1.25.5
 
