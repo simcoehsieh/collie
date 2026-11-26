@@ -363,7 +363,7 @@ cd web && bun run vitest run src/lib/push-decision.test.ts src/lib/  # the areas
 `CLAUDE.md` is explicit that the root typecheck does not cover `web/`'s test files and that the gap
 has shipped a broken tip once.
 
-**The suite is GREEN on this fork — 685 files, about 56070 tests at 1.27.4 (651 / 53192 at 1.25.5, 575 / 40505 at 1.23.4, 449 / 21786 at 1.19.2), zero failures. Under
+**The suite is GREEN on this fork — 1007 files, about 71040 tests at 1.30.1 (685 / 56070 at 1.27.4, 651 / 53192 at 1.25.5, 575 / 40505 at 1.23.4, 449 / 21786 at 1.19.2), zero failures. Under
 full load `agent-chat.test.tsx` can time out; rerun with `--maxWorkers=6` before calling it a finding.** It was not: jsdom 29
 never wires up `globalThis.localStorage`, and 133 tests across 18 files failed on it, which meant a
 persistence regression was untestable here and a real new failure had to be found inside a wall of
@@ -435,10 +435,12 @@ ps -axo pid,command | grep '_exec-bridge' | grep -v grep
 curl -s http://127.0.0.1:4318/sw.js | grep -c push.apple.com   # 1 = the iOS push patch survived
 # 1 = the redesign's skin.css is in the shipped stylesheet (FORK.md → "The redesign")
 curl -s http://127.0.0.1:4318/ | grep -o 'assets/[^"]*\.css' | head -1 | xargs -I{} curl -s http://127.0.0.1:4318/{} | grep -c 'data-slot=mirror'
-# 200 200 = the fork's own /api routes answer a PAIRED caller (the local secret is accepted on loopback).
-# An unpaired 403 proves nothing here: from 1.19.2 to 2026-10-25 upstream's default-closed 404 sat above
-# /api/quota and /api/docs, and every unpaired check stayed green (api-front-gate.test.ts now pins the order)
-T=$(cat ~/.local/state/collie/local-secret); for p in /api/quota /api/docs; do curl -s -o /dev/null -w '%{http_code} ' -H "Authorization: Bearer $T" http://127.0.0.1:4318$p; done; echo
+# The fork's own /api routes must answer a PAIRED caller. Since 1.29.0 the local secret is NOT one: it
+# reaches only LOCAL_KEY_ROUTES (bridge/local-key.ts) and gets `403 local.no_text` on /api/quota and
+# /api/docs, which proves nothing either way. From 1.19.2 to 2026-10-25 upstream's default-closed 404 sat
+# above those routes and every unpaired check stayed green; bridge/api-front-gate.test.ts pins the order,
+# so that suite passing is the check. Live: 200 on a route the key may read, and the key's own 403.
+T=$(cat ~/.local/state/collie/local-secret); curl -s -o /dev/null -w '%{http_code} ' -H "Authorization: Bearer $T" http://127.0.0.1:4318/api/snapshot; curl -s -H "Authorization: Bearer $T" http://127.0.0.1:4318/api/quota | grep -o '"code":"[^"]*"'
 ```
 
 `restart` printing "falling back to an unsupervised bridge", or `collie status` saying "unsupervised —
