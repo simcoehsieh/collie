@@ -89,6 +89,15 @@ pencil, the session filter, the large-screen dashboard and keyboard shortcuts. O
   instead of writing its cache; the registry's stamp, claim and revoke take it in `PairingStore.serialize`, and
   `devices revoke`, `set-expiry` and `clear-expiry` take it around their read and write (and now write a temp file and
   rename it). A bridge write that started before a CLI revocation can no longer put the revoked member or device back.
+- **`collie push forget` reaches the running bridge** (`collie:push:cli-forget-not-observed-by-active-store`). The bridge
+  saves the subscriptions under the same lock, and before every send and save it takes another writer's removals (the
+  file's stat changed): it sends nothing more to a forgotten row and no save of its writes the row back. Temp file
+  names are unique per write.
+- **A device's pairing ending retires its push subscriptions** (`collie:push:pairing-revocation-does-not-retire-subscription`).
+  A revoke (phone or CLI), a re-pair over an expired label and the CLI-revoke watch drop that device's rows
+  (`Push.forgetDevice`, through `forgetDevice` in `server.ts`), and before each send the bridge drops the rows of a label
+  the registry no longer admits (revoked behind its back, or expired). Rows with no device label are kept: nothing says
+  whose they are. Operator: re-pairing a device needs nothing more; it subscribes again when it opens Meow.
 
 ## On top of 1.27.4
 

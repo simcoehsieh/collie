@@ -282,6 +282,7 @@ import { isBlobHash, resolveBlobPath } from "./journal/pi.ts";
 import { realpathOf, statFile } from "./journal/files.ts";
 import {
   bearerToken,
+  isExpired,
   normalizeLabel,
   toDeviceWire,
   type ClaimFailure,
@@ -1994,8 +1995,26 @@ export function startServer(opts: {
   revokeWatch(pairedLabels());
   const forgetDevice = async (label: string, reason: string): Promise<void> => {
     await forgetDeviceRows(addedLaunchers, label, "local", audit, reason);
+    // FORK (security fix 2026-11-27, run-4 `collie:push:pairing-revocation-does-not-retire-subscription`):
+    // the device's push subscriptions go with its pairing, so a revoked, expired-and-replaced or lost
+    // phone gets no new notification content. Before a re-pair under the label registers its own.
+    await push.forgetDevice(label);
     if (crewLead !== undefined) void forgetOnMembers(label);
   };
+  // …and a pairing that ends with no event (an expiry passing, a `collie devices revoke` this process
+  // has not looked at yet) is caught at the next send: a row whose device the registry no longer
+  // admits is dropped before it is sent to. An unreadable registry drops nothing.
+  if (pairing !== undefined) {
+    const registry = pairing;
+    push.setDeviceCheck((label) => {
+      try {
+        const device = registry.registry().devices.find((d) => d.label === label);
+        return device === undefined || isExpired(device, Date.now());
+      } catch {
+        return false;
+      }
+    });
+  }
   /**
    * What follows a revoke, whoever made it: one `device.revoke` audit line, the rows the device added go
    * (here and on the crew), and the watch learns the label is gone, so it does not report it again. The

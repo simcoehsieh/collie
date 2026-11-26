@@ -1,8 +1,10 @@
 import type { JsonObject, JsonValue } from "./json.ts";
+import { readFileSync, statSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Config } from "./config.ts";
+import { withFileLock } from "./file-lock.ts";
 import type { BinaryPromptPeek } from "./prompt-peek.ts";
 import type { PushTitleCode, PushTitleDetail } from "./push-titles.ts";
 import { redactText } from "./redact.ts";
@@ -614,6 +616,14 @@ export class Push {
   /** A row left the map since the file was written: the next {@link save} writes the budget too. */
   private budgetDirty = false;
   private budgetChain: Promise<void> = Promise.resolve();
+  // ── FORK (security fix 2026-11-27): the file has a second writer, and paired devices can go. ──
+  /** The endpoints the file held when this instance last read or wrote it (see {@link syncFromDisk}). */
+  private synced = new Set<string>();
+  /** The file's stat when this instance last read or wrote it; a different one is someone else's write. */
+  private diskStamp: string | null = null;
+  /** Answers whether a pairing label no longer names a live device (revoked, expired). Unset: none is. */
+  private deviceGone: ((label: string) => boolean) | null = null;
+  private writeSeq = 0;
 
   constructor(
     private readonly cfg: Config,
@@ -758,6 +768,9 @@ export class Push {
    * burst has gone out.
    */
   async send(message: PushMessage): Promise<void> {
+    // FORK: what another process forgot, and the rows of a device whose pairing is gone, get nothing.
+    this.syncFromDisk();
+    this.retireGoneDevices();
     // The SW reads deep-link fields from `data`. `session` is omitted for the primary and `host` for
     // this collie's own sessions (both absent on the message), keeping that payload identical to the
     // pre-multi-session, pre-crew shape.
@@ -1182,7 +1195,83 @@ export class Push {
     } catch {
       /* no saved subs yet */
     }
+    this.synced = new Set(this.subs.keys());
+    this.diskStamp = this.statStamp();
     await this.loadBudget();
+  }
+
+  // ── FORK (security fix 2026-11-27, run-4 `collie:push:cli-forget-not-observed-by-active-store`) ─────
+  //
+  // `collie push forget` edits this file from another process while the bridge runs. The bridge used to
+  // read it once at start and save its whole in-memory map, so it kept sending to the forgotten endpoint
+  // and its next save (a subscribe, a prune) wrote the row back. Now the bridge notices a write that is
+  // not its own (the file's stat changed) before every send and every save, and drops each row that was
+  // on file when it last looked and is gone now. Only removals are taken this way: the bridge is the one
+  // place a subscription is ADDED, so a row it holds and the file lacks is one it has not saved yet.
+
+  /** The file's stat as one comparable string, or `null` when it is not there. */
+  private statStamp(): string | null {
+    try {
+      const st = statSync(this.file);
+      return `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.ino}`;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Take another writer's removals: see the block above. Synchronous, so it never reorders a send. */
+  private syncFromDisk(): void {
+    const stamp = this.statStamp();
+    if (stamp === this.diskStamp) return;
+    let onDisk: Set<string>;
+    if (stamp === null) {
+      onDisk = new Set();
+    } else {
+      try {
+        const raw: unknown = JSON.parse(readFileSync(this.file, "utf8"));
+        if (!Array.isArray(raw)) return;
+        onDisk = new Set(raw.map((item) => coerceStored(item)?.endpoint).filter((e): e is string => e !== undefined));
+      } catch {
+        return; // unreadable now: keep what is in memory and look again next time
+      }
+    }
+    const gone = [...this.synced].filter((endpoint) => !onDisk.has(endpoint) && this.subs.has(endpoint));
+    for (const endpoint of gone) this.drop(endpoint);
+    if (gone.length > 0) console.log(`[push] ${gone.length} subscription(s) forgotten by another collie process`);
+    this.synced = onDisk;
+    this.diskStamp = stamp;
+  }
+
+  /**
+   * FORK: who decides that a device's pairing is gone (server.ts, over the paired-device registry). A row
+   * labelled with such a device is dropped before the next send, as `forgetDevice` drops it on a revoke.
+   */
+  setDeviceCheck(gone: (label: string) => boolean): void {
+    this.deviceGone = gone;
+  }
+
+  /**
+   * FORK (security fix 2026-11-27, run-4 `collie:push:pairing-revocation-does-not-retire-subscription`).
+   * Drop every row registered by the device `label`, and persist. Called when its pairing is revoked,
+   * replaced by a re-pair over its expired label, or seen gone; a device that is paired again subscribes
+   * again. Answers how many went.
+   */
+  async forgetDevice(label: string): Promise<number> {
+    const doomed = [...this.subs.values()].filter((row) => row.device === label).map((row) => row.endpoint);
+    if (doomed.length === 0) return 0;
+    for (const endpoint of doomed) this.drop(endpoint);
+    console.log(`[push] dropped ${doomed.length} subscription(s) of "${label}": its pairing is gone`);
+    await this.save();
+    return doomed.length;
+  }
+
+  /** Before a send: the rows of a device whose pairing is gone (an expiry passes without any event). */
+  private retireGoneDevices(): void {
+    const gone = this.deviceGone;
+    if (gone === null) return;
+    const labels = new Set<string>();
+    for (const row of this.subs.values()) if (row.device !== undefined && gone(row.device)) labels.add(row.device);
+    for (const label of labels) void this.forgetDevice(label);
   }
 
   /**
@@ -1217,8 +1306,16 @@ export class Push {
     // Snapshot now (subs mutate synchronously before each save call), then serialise the write
     // behind any in-flight one. `then(write, write)` runs regardless of a prior failure; the
     // chain itself is reset to a swallowed promise so one bad write doesn't wedge future saves.
-    const snapshot = JSON.stringify([...this.subs.values()], null, 2);
-    const write = () => this.writeState(this.file, snapshot);
+    // FORK: under the lock `collie push forget` takes too, and from the file as it is now: another
+    // writer's removal is taken first, then the map is written (see `syncFromDisk`).
+    const write = () =>
+      withFileLock(this.file, async () => {
+        this.syncFromDisk();
+        const rows = [...this.subs.values()];
+        await this.writeState(this.file, JSON.stringify(rows, null, 2));
+        this.synced = new Set(rows.map((row) => row.endpoint));
+        this.diskStamp = this.statStamp();
+      });
     const run = this.saveChain.then(write, write);
     this.saveChain = run.catch(() => {});
     if (!this.budgetDirty) return run;
@@ -1249,7 +1346,8 @@ export class Push {
   /** Atomic, owner-only write: fresh temp file (mode 0600) then rename over the target. */
   private async writeState(file: string, data: string): Promise<void> {
     await mkdir(this.cfg.stateDir, { recursive: true, mode: 0o700 });
-    const tmp = `${file}.tmp`;
+    // FORK: a temp name of this write's own: the CLI's `push forget` writes the same file.
+    const tmp = `${file}.${process.pid}.${++this.writeSeq}.tmp`;
     await writeFile(tmp, data, { mode: 0o600 });
     await rename(tmp, file);
   }
