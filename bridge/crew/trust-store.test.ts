@@ -18,7 +18,9 @@ import {
   type TrustStoreData,
   type TrustStoreIo,
 } from "./trust-store.ts";
-import { fp, leadStore, member, peerStore } from "./fixtures.ts";
+import { fp, leadStore, member, peerStore, T0 } from "./fixtures.ts";
+import { recordSignedRequest, removeMember } from "./enrollment.ts";
+import { lockPathFor } from "../file-lock.ts";
 
 /** An in-memory io, so the store's logic is exercised without a disk. */
 function memoryIo(initial: string | null = null): TrustStoreIo & { contents: string | null; writes: number } {
@@ -360,3 +362,56 @@ describe("a 1.7.0 state directory is named, never adopted", () => {
     expect(boot.match(/legacyStateFileNotice\(/g)).toHaveLength(1);
   });
 });
+
+// FORK (security fix 2026-11-27, run-4 `collie:crew:cross-process-trust-store-write-revocation-race`). Two
+// TrustStore instances over one state directory are the bridge and a `collie crew …` run: the CLI's removal
+// must survive a later write from the bridge's stale cache.
+describe("TrustStore — two processes, one file", () => {
+  test("a bridge write after a CLI removal does not put the removed member back", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "collie-trust-two-"));
+    try {
+      const seed = new TrustStore(dir);
+      await seed.update(() => ({ next: leadStore({ peers: [member({ memberId: "nas" }), member({ memberId: "laptop" })] }), result: null }));
+      const bridge = new TrustStore(dir);
+      const cli = new TrustStore(dir);
+      expect((await bridge.load())?.peers.map((p) => p.memberId)).toEqual(["nas", "laptop"]);
+
+      await cli.update((d) => (d === null ? null : removeMember(d, "nas")));
+      // The bridge still holds `nas` in its cache, and a retained member's signed call writes now.
+      await bridge.update((d) => (d === null ? null : recordSignedRequest(d, "laptop", T0 + 1)));
+
+      const onDisk = await new TrustStore(dir).load();
+      expect(onDisk?.peers.map((p) => p.memberId)).toEqual(["laptop"]);
+      expect(onDisk?.peers[0]?.signedAt).toBe(T0 + 1);
+      expect(bridge.current()?.peers.map((p) => p.memberId)).toEqual(["laptop"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the change runs under the file's lock, and releases it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "collie-trust-lock-"));
+    try {
+      const store = new TrustStore(dir);
+      const lock = lockPathFor(trustStorePath(dir));
+      let held = false;
+      await store.update(() => {
+        held = lockExists(lock);
+        return { next: leadStore(), result: null };
+      });
+      expect(held).toBe(true);
+      expect(lockExists(lock)).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+function lockExists(path: string): boolean {
+  try {
+    readFileSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}

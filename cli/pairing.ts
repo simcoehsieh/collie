@@ -1,5 +1,7 @@
 import { join } from "node:path";
 
+import { FileLockTimeout } from "../bridge/file-lock.ts";
+
 import { type AuditEntry, formatAuditLine } from "../bridge/audit.ts";
 import { ADDED_FILE, formatAddedFile, parseAddedText } from "../bridge/launchers-added.ts";
 import {
@@ -72,6 +74,11 @@ export interface PairingDeps {
    * asked, so `pair` runs as it always did.
    */
   panePlace?: () => Promise<PanePlace>;
+  /**
+   * FORK: run a read-change-write of the registry holding the lock the running bridge takes for its own
+   * (bridge/file-lock.ts over `paired-devices.json`). Absent (a test's fake files) runs it as is.
+   */
+  lockRegistry?: <T>(fn: () => T) => T;
 }
 
 const pendingPath = (ctx: CliContext): string => join(ctx.stateDir, PENDING_FILENAME);
@@ -101,7 +108,30 @@ function readRegistry(deps: PairingDeps): PairedRegistry {
 /** Owner-only, and the directory too: both files are credentials-in-hash-form. */
 function writeOwnerOnly<TDocument>(deps: PairingDeps, path: string, value: TDocument): void {
   deps.files.mkdirp(deps.ctx.stateDir, 0o700);
-  deps.files.write(path, `${JSON.stringify(value, null, 2)}\n`, 0o600);
+  // FORK: a temp file renamed into place, as the bridge writes it, so the bridge's per-request read
+  // never meets a half-written file. The name is this process's alone.
+  const tmp = `${path}.${process.pid}.tmp`;
+  deps.files.write(tmp, `${JSON.stringify(value, null, 2)}\n`, 0o600);
+  deps.files.rename(tmp, path);
+}
+
+/**
+ * FORK (security fix 2026-11-27, run-4 `collie:pairing:cross-process-registry-write-revocation-race`). A
+ * registry change made here is one transaction against the running bridge: read, change and write all
+ * happen under the lock the bridge takes for its own writes (its `lastSeenAt` stamp re-reads and renames
+ * the whole file, and one that started before this revoke used to land after it and put the device back).
+ */
+function withRegistryLock(deps: PairingDeps, fn: () => number): number {
+  if (deps.lockRegistry === undefined) return fn();
+  try {
+    return deps.lockRegistry(fn);
+  } catch (err) {
+    if (err instanceof FileLockTimeout) {
+      deps.io.err(`error: ${registryPath(deps.ctx)} is being written by the running bridge; nothing changed. Try again.`);
+      return EXIT.FAIL;
+    }
+    throw err;
+  }
 }
 
 const stamp = (ms: number): string => (ms > 0 ? new Date(ms).toISOString() : "never");
@@ -456,23 +486,25 @@ export function cmdDevicesSetExpiry(deps: PairingDeps, args: readonly string[]):
     deps.io.err(`error: ${lifetime.reason}`);
     return EXIT.USAGE;
   }
-  const registry = readRegistry(deps);
-  const match = matchLabel(registry, typed);
-  if (match.kind !== "one") {
-    reportLabelMiss(deps, registry, typed, match);
-    return EXIT.FAIL;
-  }
-  const expiresAt = (deps.now ?? Date.now)() + lifetime.ms;
-  const next = setDeviceExpiry(registry, match.label, expiresAt);
-  if (next === null) {
-    reportLabelMiss(deps, registry, typed, { kind: "none" });
-    return EXIT.FAIL;
-  }
-  if (!writeRegistryOrReport(deps, next)) return EXIT.FAIL;
-  deps.io.out(
-    `✓ "${escapeLabelForTerminal(match.label)}" expires ${new Date(expiresAt).toISOString()} (${lifetimeText(lifetime.ms)} from now). No restart needed.`,
-  );
-  return EXIT.OK;
+  return withRegistryLock(deps, () => {
+    const registry = readRegistry(deps);
+    const match = matchLabel(registry, typed);
+    if (match.kind !== "one") {
+      reportLabelMiss(deps, registry, typed, match);
+      return EXIT.FAIL;
+    }
+    const expiresAt = (deps.now ?? Date.now)() + lifetime.ms;
+    const next = setDeviceExpiry(registry, match.label, expiresAt);
+    if (next === null) {
+      reportLabelMiss(deps, registry, typed, { kind: "none" });
+      return EXIT.FAIL;
+    }
+    if (!writeRegistryOrReport(deps, next)) return EXIT.FAIL;
+    deps.io.out(
+      `✓ "${escapeLabelForTerminal(match.label)}" expires ${new Date(expiresAt).toISOString()} (${lifetimeText(lifetime.ms)} from now). No restart needed.`,
+    );
+    return EXIT.OK;
+  });
 }
 
 /** `collie devices clear-expiry <label>` — the device's token works until it is revoked. */
@@ -482,25 +514,27 @@ export function cmdDevicesClearExpiry(deps: PairingDeps, args: readonly string[]
     deps.io.err("usage: collie devices clear-expiry <label>");
     return EXIT.USAGE;
   }
-  const registry = readRegistry(deps);
-  const match = matchLabel(registry, typed);
-  if (match.kind !== "one") {
-    reportLabelMiss(deps, registry, typed, match);
-    return EXIT.FAIL;
-  }
-  const had = registry.devices.find((d) => d.label === match.label)?.expiresAt;
-  if (had === undefined) {
-    deps.io.out(`"${escapeLabelForTerminal(match.label)}" has no expiry, so there is nothing to clear.`);
+  return withRegistryLock(deps, () => {
+    const registry = readRegistry(deps);
+    const match = matchLabel(registry, typed);
+    if (match.kind !== "one") {
+      reportLabelMiss(deps, registry, typed, match);
+      return EXIT.FAIL;
+    }
+    const had = registry.devices.find((d) => d.label === match.label)?.expiresAt;
+    if (had === undefined) {
+      deps.io.out(`"${escapeLabelForTerminal(match.label)}" has no expiry, so there is nothing to clear.`);
+      return EXIT.OK;
+    }
+    const next = setDeviceExpiry(registry, match.label, null);
+    if (next === null) {
+      reportLabelMiss(deps, registry, typed, { kind: "none" });
+      return EXIT.FAIL;
+    }
+    if (!writeRegistryOrReport(deps, next)) return EXIT.FAIL;
+    deps.io.out(`✓ "${escapeLabelForTerminal(match.label)}" no longer expires. Its token works until you revoke it.`);
     return EXIT.OK;
-  }
-  const next = setDeviceExpiry(registry, match.label, null);
-  if (next === null) {
-    reportLabelMiss(deps, registry, typed, { kind: "none" });
-    return EXIT.FAIL;
-  }
-  if (!writeRegistryOrReport(deps, next)) return EXIT.FAIL;
-  deps.io.out(`✓ "${escapeLabelForTerminal(match.label)}" no longer expires. Its token works until you revoke it.`);
-  return EXIT.OK;
+  });
 }
 
 /** `collie devices revoke <label>` — drop one device's credential. */
@@ -510,38 +544,40 @@ export function cmdDevicesRevoke(deps: PairingDeps, args: readonly string[]): nu
     deps.io.err("usage: collie devices revoke <label>");
     return EXIT.USAGE;
   }
-  const registry = readRegistry(deps);
-  const next = removeDevice(registry, label);
-  if (next === null) {
-    deps.io.err(`error: no paired device labelled \`${escapeLabelForTerminal(label)}\``);
-    deps.io.err(
-      registry.devices.length === 0
-        ? "  nothing is paired on this machine — `collie devices list`."
-        : `  paired: ${registry.devices.map((d) => escapeLabelForTerminal(d.label)).join(", ")}`,
-    );
-    return EXIT.FAIL;
-  }
+  return withRegistryLock(deps, () => {
+    const registry = readRegistry(deps);
+    const next = removeDevice(registry, label);
+    if (next === null) {
+      deps.io.err(`error: no paired device labelled \`${escapeLabelForTerminal(label)}\``);
+      deps.io.err(
+        registry.devices.length === 0
+          ? "  nothing is paired on this machine — `collie devices list`."
+          : `  paired: ${registry.devices.map((d) => escapeLabelForTerminal(d.label)).join(", ")}`,
+      );
+      return EXIT.FAIL;
+    }
 
-  try {
-    writeOwnerOnly(deps, registryPath(deps.ctx), next);
-  } catch (err) {
-    deps.io.err(
-      `error: could not write ${registryPath(deps.ctx)} — ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return EXIT.FAIL;
-  }
+    try {
+      writeOwnerOnly(deps, registryPath(deps.ctx), next);
+    } catch (err) {
+      deps.io.err(
+        `error: could not write ${registryPath(deps.ctx)} — ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return EXIT.FAIL;
+    }
 
-  deps.io.out(`✓ revoked "${escapeLabelForTerminal(label)}" — it loses all access on its next request (no restart needed).`);
-  const forgotten = forgetLauncherRows(deps, label);
-  if (forgotten > 0) {
-    deps.io.out(
-      `  Removed ${forgotten} launcher row${forgotten === 1 ? "" : "s"} it added from its phone. The running bridge removes the ones it added on crew members.`,
-    );
-  }
-  if (next.devices.length === 0) {
-    deps.io.out("  That was the last paired device: Collie now answers no phone or browser. Run `collie pair` to pair one.");
-  }
-  return EXIT.OK;
+    deps.io.out(`✓ revoked "${escapeLabelForTerminal(label)}" — it loses all access on its next request (no restart needed).`);
+    const forgotten = forgetLauncherRows(deps, label);
+    if (forgotten > 0) {
+      deps.io.out(
+        `  Removed ${forgotten} launcher row${forgotten === 1 ? "" : "s"} it added from its phone. The running bridge removes the ones it added on crew members.`,
+      );
+    }
+    if (next.devices.length === 0) {
+      deps.io.out("  That was the last paired device: Collie now answers no phone or browser. Run `collie pair` to pair one.");
+    }
+    return EXIT.OK;
+  });
 }
 
 /**

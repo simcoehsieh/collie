@@ -3,6 +3,9 @@ import { join } from "node:path";
 
 import { Command as Program, CommanderError } from "commander";
 
+import { DEVICES_FILENAME } from "../bridge/pairing.ts";
+import { withFileLockSync } from "../bridge/file-lock.ts";
+
 import { agentPidOf, cmdBeaconStatus, type BeaconEmitDeps, type BeaconStatusDeps, readProcessInfo, runBeaconEmit } from "./beacon.ts";
 import { cmdBeaconStatusline, runShell, type StatusLineDeps } from "./statusline.ts";
 import { type HoldDeps, netConnect, runBeaconHold } from "./hold.ts";
@@ -270,6 +273,8 @@ function pairingDeps(io: Io): PairingDeps {
     appendAudit: (line) => appendFileSync(join(ctx.stateDir, "audit.log"), `${line}\n`, { mode: 0o600 }),
     // `pair` asks the running bridge whether its pane runs an agent, as `trick on` does.
     panePlace: () => askPanePlace(walkyDeps(io)),
+    // FORK: a registry change holds the lock the running bridge takes for its own (bridge/file-lock.ts).
+    lockRegistry: (fn) => withFileLockSync(join(ctx.stateDir, DEVICES_FILENAME), fn),
   };
 }
 

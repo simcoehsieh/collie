@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { withFileLock } from "./file-lock.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
 import { holdStat, statFactsOf, stillHolds, type StatFacts, type StatHeld } from "./stat-held.ts";
 
@@ -598,6 +599,11 @@ export interface PairingIo {
    * {@link RegistryUnreadableError} on a file that is there and unreadable, as `readRegistry` does.
    */
   readRegistrySync(): JsonValue | null;
+  /**
+   * FORK: run `op` holding the cross-process lock on the registry (bridge/file-lock.ts), the one the
+   * CLI's `devices revoke`, `set-expiry` and `clear-expiry` take. Absent (an in-memory io) runs it as is.
+   */
+  withLock?<T>(op: () => Promise<T>): Promise<T>;
 }
 
 /** What the registry's read looks with: the clock of a read (the racy window) and the `stat`, for a test. */
@@ -684,6 +690,7 @@ export function filePairingIo(stateDir: string, look: RegistryLook = {}): Pairin
       await writeAtomic(registryPath, JSON.stringify(registry, null, 2));
       cache = null;
     },
+    withLock: (op) => withFileLock(registryPath, op),
     readRegistrySync() {
       const readAt = clock();
       let facts: StatFacts;
@@ -757,7 +764,13 @@ export class PairingStore {
    * stored tail can never reject — nothing awaits it for a value, only for its turn.
    */
   private serialize<T>(op: () => Promise<T>): Promise<T> {
-    const next = this.writeQueue.then(op, op);
+    // FORK (security fix 2026-11-27, run-4 `collie:pairing:cross-process-registry-write-revocation-race`).
+    // The queue orders this process's writes only; the CLI's revoke and expiry verbs write the same file
+    // from another process. Each operation re-reads the registry, so holding the shared lock from that
+    // read to the rename makes it one transaction: a CLI change can no longer land between a stamp's
+    // read and its rename and be written over (a revoked device coming back).
+    const locked = (): Promise<T> => (this.io.withLock === undefined ? op() : this.io.withLock(op));
+    const next = this.writeQueue.then(locked, locked);
     this.writeQueue = next.catch(() => undefined);
     return next;
   }

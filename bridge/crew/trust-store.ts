@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { withFileLock } from "../file-lock.ts";
 import type { JsonObject, JsonValue } from "../json.ts";
 import { isFingerprint, isMemberId, isReservedMemberId } from "./identity.ts";
 import type { Enrollment } from "./mode.ts";
@@ -622,6 +623,11 @@ export interface TrustStoreIo {
   read(path: string): Promise<string | null>;
   /** Atomically replace the file with `data`, creating its directory 0700 and the file 0600. */
   write(path: string, data: string): Promise<void>;
+  /**
+   * FORK: run `fn` holding the cross-process lock on `path` (bridge/file-lock.ts). Absent (an in-memory
+   * store in a test) runs it as is: the re-read in {@link TrustStore.update} still applies.
+   */
+  lock?<T>(path: string, fn: () => Promise<T>): Promise<T>;
 }
 
 /**
@@ -650,6 +656,7 @@ export function fsTrustStoreIo(stateDir: string): TrustStoreIo {
       await writeFile(tmp, data, { mode: 0o600 });
       await rename(tmp, path);
     },
+    lock: (path, fn) => withFileLock(path, fn),
   };
 }
 
@@ -677,8 +684,8 @@ export class TrustStore {
   /**
    * The store's contents, or `null` when this collie has never enrolled.
    *
-   * Reads at most once per process; the process is the only writer, so a re-read would only be
-   * defending against an operator hand-editing a 0600 file under a running bridge.
+   * Reads at most once per process. FORK: not the only writer (a `collie crew …` run writes it too), so
+   * {@link update} re-reads the file under the cross-process lock before every change.
    */
   async load(): Promise<TrustStoreData | null> {
     if (this.loaded) return this.cached;
@@ -721,14 +728,26 @@ export class TrustStore {
    * `null` means "no change" and writes nothing.
    */
   async update<T>(fn: (current: TrustStoreData | null) => { next: TrustStoreData; result: T } | null): Promise<T | null> {
-    const run = async (): Promise<T | null> => {
-      await this.load();
+    // FORK (security fix 2026-11-27, run-4 `collie:crew:cross-process-trust-store-write-revocation-race`).
+    // The bridge and a `collie crew …` run are two writers of this file. Each used to apply its change to
+    // its OWN cached copy and write the whole snapshot, so a bridge write after a CLI `crew remove` (a
+    // retained member's signed call, the hourly warrant refresh) put the removed member back on disk,
+    // and the restart re-admitted it. Every change now runs under the cross-process lock and starts
+    // from the file as it is on disk at that moment.
+    const apply = async (): Promise<T | null> => {
+      const raw = await this.io.read(this.path);
+      const fresh = raw === null ? null : parseTrustStore(raw);
+      // A file this build cannot read is left as it is, as `load` promises.
+      if (raw !== null && fresh === null) return null;
+      this.cached = fresh;
+      this.loaded = true;
       const outcome = fn(this.cached);
       if (outcome === null) return null;
       await this.io.write(this.path, serializeTrustStore(outcome.next));
       this.cached = outcome.next;
       return outcome.result;
     };
+    const run = (): Promise<T | null> => (this.io.lock === undefined ? apply() : this.io.lock(this.path, apply));
     const chained = this.writeChain.then(run, run);
     // The chain itself must not carry the rejection forward — one failed update must not poison the
     // next — but the value handed to THIS caller keeps it.

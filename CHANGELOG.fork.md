@@ -82,6 +82,13 @@ pencil, the session filter, the large-screen dashboard and keyboard shortcuts. O
   lead's direct push (RFC §9), or from the operator.
 - **An unproven `lead_conflict` no longer deposes a running lead** (`…index.ts:onLeadConflict:unproven-conflict-deposes-live-lead`).
   The sweep's fast path deposes only on that proof (`leadConflictDeposes`); otherwise it warns once per member.
+- **The bridge and the CLI write the trust store and the paired-device registry as one transaction each**
+  (`collie:crew:cross-process-trust-store-write-revocation-race`, `collie:pairing:cross-process-registry-write-revocation-race`).
+  One mechanism for both, `bridge/file-lock.ts`: an `O_EXCL` lock file next to the state file (a dead holder's is taken
+  over after 10 s), held from the read to the rename by every writer. `TrustStore.update` re-reads the file inside it
+  instead of writing its cache; the registry's stamp, claim and revoke take it in `PairingStore.serialize`, and
+  `devices revoke`, `set-expiry` and `clear-expiry` take it around their read and write (and now write a temp file and
+  rename it). A bridge write that started before a CLI revocation can no longer put the revoked member or device back.
 
 ## On top of 1.27.4
 
