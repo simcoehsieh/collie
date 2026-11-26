@@ -246,7 +246,7 @@ describe("PaneActionsSheet — read-only", () => {
 // a half-known "did the close land?" on a real terminal is the worst outcome to hand somebody.
 describe("PaneActionsSheet — a pane on an unreachable machine", () => {
   const roster: ServerSummary[] = [
-    { id: "bluefin", name: "bluefin", isLead: true, reachable: true, protocol: "ok", lastSeenAt: 9_000 },
+    { id: "lodge", name: "lodge", isLead: true, reachable: true, protocol: "ok", lastSeenAt: 9_000 },
     { id: "workshop", name: "workshop", isLead: false, reachable: false, protocol: "ok", lastSeenAt: 1_000 },
   ];
   const crew = ({ children }: { children: React.ReactNode }) => (
@@ -265,7 +265,7 @@ describe("PaneActionsSheet — a pane on an unreachable machine", () => {
   });
 
   it("leaves a pane on a reachable member of the same crew exactly as it was", () => {
-    render(<PaneActionsSheet {...renderProps({ pane: { ...agent, host: "bluefin" } })} />, {
+    render(<PaneActionsSheet {...renderProps({ pane: { ...agent, host: "lodge" } })} />, {
       wrapper: crew,
     });
     expect(screen.getByRole("button", { name: /rename/i })).toBeInTheDocument();
@@ -402,7 +402,7 @@ describe("PaneActionsSheet — the read rows", () => {
 //     hand-authored produces that join).
 describe("PaneActionsSheet — title row names the machine", () => {
   const roster: ServerSummary[] = [
-    { id: "bluefin", name: "bluefin", isLead: true, reachable: true, protocol: "ok", lastSeenAt: 9_000 },
+    { id: "lodge", name: "lodge", isLead: true, reachable: true, protocol: "ok", lastSeenAt: 9_000 },
     { id: "workshop", name: "workshop", isLead: false, reachable: true, protocol: "ok", lastSeenAt: 9_000 },
   ];
   const crew = ({ children }: { children: React.ReactNode }) => (
@@ -540,7 +540,7 @@ describe("PaneActionsSheet — pin", () => {
   it("survives an unreachable machine: a pane on a quiet peer can still be pinned", async () => {
     const user = userEvent.setup();
     const roster: ServerSummary[] = [
-      { id: "bluefin", name: "bluefin", isLead: true, reachable: true, protocol: "ok", lastSeenAt: 9_000 },
+      { id: "lodge", name: "lodge", isLead: true, reachable: true, protocol: "ok", lastSeenAt: 9_000 },
       { id: "workshop", name: "workshop", isLead: false, reachable: false, protocol: "ok", lastSeenAt: 1_000 },
     ];
     const quiet = { ...agent, host: "workshop" };
@@ -735,16 +735,32 @@ describe("PaneActionsSheet — a saved copy", () => {
 describe("PaneActionsSheet — Messages (M62)", () => {
   it("shows no Messages row on a door that passes no callback", () => {
     renderSheet();
-    expect(screen.queryByRole("button", { name: "Messages" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "WalkyTalky" })).toBeNull();
   });
 
   it("closes the sheet first, then opens the Messages sheet, and stays a read row on a read-only device", async () => {
     const user = userEvent.setup();
     const onMessages = vi.fn();
     const props = renderSheet({ onMessages, readOnly: true });
-    await user.click(screen.getByRole("button", { name: "Messages" }));
+    await user.click(screen.getByRole("button", { name: "WalkyTalky" }));
     expect(onMessages).toHaveBeenCalledOnce();
     expect(vi.mocked(props.onClose).mock.invocationCallOrder[0]!).toBeLessThan(onMessages.mock.invocationCallOrder[0]!);
+  });
+});
+
+describe("PaneActionsSheet — a session with its walky talky off (M89 spec 04)", () => {
+  it("names the row `WalkyTalky off` and wears the struck radio while the session is off", () => {
+    renderSheet({ onMessages: vi.fn(), pane: { ...agent, walkyOff: true } });
+    const row = screen.getByRole("button", { name: "WalkyTalky off" });
+    expect(row.querySelector("svg.lucide-walky-talky-off")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "WalkyTalky" })).toBeNull();
+  });
+
+  it("keeps the plain row and the plain radio for a session that is on", () => {
+    renderSheet({ onMessages: vi.fn() });
+    const row = screen.getByRole("button", { name: "WalkyTalky" });
+    expect(row.querySelector("svg.lucide-walky-talky")).not.toBeNull();
+    expect(row.querySelector("svg.lucide-walky-talky-off")).toBeNull();
   });
 });
 

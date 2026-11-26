@@ -80,9 +80,10 @@ const DECLINED_SWITCH = [
   "omp--v18-4-switch-quick-roles.txt",
   "omp--v18-4-switch-task.txt",
 ];
-// omp 18.17.0's picker captures (`unicode` and `nerd` presets, 2026-11-06) join the 18.4.10 cohort by name.
+// omp 18.17.0's picker captures (`unicode` and `nerd` presets, 2026-11-06) and 18.18.0's `nerd` one (2026-11-08)
+// join the 18.4.10 cohort by name.
 const SWITCH_COHORT = allOmpFixtures.filter(
-  (name) => name.startsWith("omp--v18-4-switch") || /^omp--v18-17-0-(?:nerd-)?switch/.test(name),
+  (name) => name.startsWith("omp--v18-4-switch") || /^omp--v18-1[78]-0-(?:nerd-)?switch/.test(name),
 );
 const SWITCH_LIFTED = SWITCH_COHORT.filter((name) => !DECLINED_SWITCH.includes(name));
 
@@ -95,6 +96,9 @@ const SWITCH_LIFTED = SWITCH_COHORT.filter((name) => !DECLINED_SWITCH.includes(n
 // fourteen-row `write`), and the compact model picker's session state (18.4.10: the pointer moved,
 // wrapped and at both window edges, searches, over-context and truncated rows, role chips, and windows
 // of 16, 15 and 5 rows).
+/** The `/login` box over its sign-in field (omp 18.6.1, 2026-11-15): a box-text card, no key. */
+const SIGN_IN = new Set(["omp--v18-6-1-login-url--w61.txt", "omp--v18-6-1-login-url-typed--w61.txt"]);
+
 const LIFTED = new Set([
   "omp--menu-resume-moved.txt",
   "omp--menu-resume.txt",
@@ -134,6 +138,12 @@ const LIFTED = new Set([
   "omp--v18-10-ask-long.txt",
   "omp--v18-10-ask-long-expanded.txt",
   "omp--v18-10-ask-revisited.txt",
+  // omp 18.18.2's batch: the current tab on a background with no bold (omp/ask.ts readTabs).
+  "omp--v18-18-2-ask-batch--w120.txt",
+  "omp--v18-18-2-ask-batch-moved--w120.txt",
+  "omp--v18-18-2-ask-batch-second--w120.txt",
+  "omp--v18-18-2-ask-batch-third--w120.txt",
+  "omp--v18-18-2-ask-batch-review--w120.txt",
   "omp--approval-bash.txt",
   "omp--approval-write--deny.txt",
   "omp--approval-write.txt",
@@ -150,6 +160,16 @@ const LIFTED = new Set([
   "omp--v18-12-6-ask-freetext--w120.txt",
   // omp 18.6.1's `Allow tool: goal`, a dialog with no body (approval.ts, BODYLESS_TOOLS).
   "omp--v18-6-1-approval-goal--w120.txt",
+  // omp 18.18.0 at 250 columns (2026-11-08): the divided approval in both presets, and the `nerd` preset's
+  // batched Ask (each question, a revisited one with its saved answer, the review) and plan review (omp/keycaps.ts).
+  "omp--v18-18-0-approval-bash--w250.txt",
+  "omp--v18-18-0-nerd-approval-bash--w250.txt",
+  "omp--v18-18-0-nerd-ask-batch--w250.txt",
+  "omp--v18-18-0-nerd-ask-batch-q2--w250.txt",
+  "omp--v18-18-0-nerd-ask-batch-saved--w250.txt",
+  "omp--v18-18-0-nerd-ask-review--w250.txt",
+  "omp--v18-18-0-nerd-plan-review--w250.txt",
+  "omp--v18-18-0-nerd-plan-review-moved--w250.txt",
   // The compact model picker's session state is DERIVED: every `omp--v18-4-switch*` capture except the
   // declined states listed in DECLINED_SWITCH. A new capture of it lifts by default, and the conformance
   // suite fails it loudly if it does not, which is the moment a person files it as declined with a reason.
@@ -418,6 +438,12 @@ const DECLINED = new Set([
   // omp 18.17.0's `/usage` dashboard (2026-11-06): a full-screen modal with a way out (`⎋ close`) and no
   // list to point at. It stays raw and gets the unread-dialog card with its Escape, like `/settings`.
   "omp--v18-17-0-usage-dashboard--w120.txt",
+  // omp 18.18.0's `nerd` review with every question unanswered: ask.ts reads a review only when every
+  // answer is present, so it stays raw with the card's Escape, as in `unicode`.
+  "omp--v18-18-0-nerd-ask-review-unanswered--w250.txt",
+  // omp 18.18.2's review with questions still unanswered (`3 unanswered questions; ⏎ still submits.`).
+  // Only a complete review submits, so it stays raw and takes the card with its Escape.
+  "omp--v18-18-2-ask-batch-review-unanswered--w120.txt",
   // — The full-screen pickers. No `menu` block for these: `parseKeyHintFooter` (the shared, pinned
   //   key-hint grammar) returns [] for the `/model` and `/resume` footers, and for `/settings` it
   //   yields only {Jump sections, [Tab]} + {Close, [Escape]} because `menuKeyFor` rejects the
@@ -465,6 +491,8 @@ const DECLINED = new Set([
   ...ASCII_SYMBOL_LISTS,
   ...TOKEN_WRAPPED_DRAFTS,
   ...BORDERLESS_FIELD_COMPOSERS,
+  // omp 18.6.1 `/login` (2026-11-15): the provider list, a modal with no grammar. Its sign-in box is SIGN_IN.
+  "omp--v18-6-1-login-providers--w61.txt",
 ]);
 
 // The own cohort is the lifted captures, so every conformance leg that needs one runs on them
@@ -472,7 +500,8 @@ const DECLINED = new Set([
 // model signs itself and fails the committing check when a row of it changes. The neutral cohort still
 // carries the leg that matters most here: raw-only on the other omp captures and on every foreign
 // harness capture.
-const ownFixtures = allOmpFixtures.filter((f) => LIFTED.has(f));
+// The sign-in card (SIGN_IN) is keyless, but the conformance legs count it as a lift: it must sit at the tail.
+const ownFixtures = allOmpFixtures.filter((f) => LIFTED.has(f) || SIGN_IN.has(f));
 const neutralFixtures = allOmpFixtures.filter((f) => DECLINED.has(f));
 
 describeAdapterConformance(ompAdapter, {
@@ -642,6 +671,22 @@ describe("the omp corpus", () => {
     "omp--v18-17-0-nerd-switch-search--w120.txt",
     "omp--v18-17-0-switch--w120.txt",
     "omp--v18-17-0-usage-dashboard--w120.txt",
+    "omp--v18-18-0-approval-bash--w250.txt",
+    "omp--v18-18-0-nerd-approval-bash--w250.txt",
+    "omp--v18-18-0-nerd-ask-batch--w250.txt",
+    "omp--v18-18-0-nerd-ask-batch-q2--w250.txt",
+    "omp--v18-18-0-nerd-ask-batch-saved--w250.txt",
+    "omp--v18-18-0-nerd-ask-review--w250.txt",
+    "omp--v18-18-0-nerd-ask-review-unanswered--w250.txt",
+    "omp--v18-18-0-nerd-plan-review--w250.txt",
+    "omp--v18-18-0-nerd-plan-review-moved--w250.txt",
+    "omp--v18-18-0-nerd-switch--w250.txt",
+    "omp--v18-18-2-ask-batch--w120.txt",
+    "omp--v18-18-2-ask-batch-moved--w120.txt",
+    "omp--v18-18-2-ask-batch-review--w120.txt",
+    "omp--v18-18-2-ask-batch-review-unanswered--w120.txt",
+    "omp--v18-18-2-ask-batch-second--w120.txt",
+    "omp--v18-18-2-ask-batch-third--w120.txt",
     "omp--v18-4-approval-bash-moved.txt",
     "omp--v18-4-approval-bash.txt",
     "omp--v18-4-approval-write-long.txt",
@@ -709,6 +754,9 @@ describe("the omp corpus", () => {
     "omp--v18-6-1-hash-popup--w120.txt",
     "omp--v18-6-1-hash-popup-single--w120.txt",
     "omp--v18-6-1-hash-popup-stale--w120.txt",
+    "omp--v18-6-1-login-providers--w61.txt",
+    "omp--v18-6-1-login-url--w61.txt",
+    "omp--v18-6-1-login-url-typed--w61.txt",
     "omp--v18-6-1-path-popup--w120.txt",
     "omp--v18-6-1-path-popup-tilde--w120.txt",
     "omp--v18-6-1-queued-before-stop--w119.txt",
@@ -774,8 +822,8 @@ describe("the omp corpus", () => {
     expect(SWITCH_LIFTED.length).toBeGreaterThan(0);
   });
 
-  it(`lifts the ${ownFixtures.length} \`/resume\`, Ask single-select, approval and model picker captures and declines the other ${neutralFixtures.length}`, () => {
-    expect(ownFixtures).toEqual([...LIFTED].toSorted());
+  it(`lifts the ${ownFixtures.length} \`/resume\`, Ask single-select, approval, model picker and sign-in captures and declines the other ${neutralFixtures.length}`, () => {
+    expect(ownFixtures).toEqual([...LIFTED, ...SIGN_IN].toSorted());
     expect([...ownFixtures, ...neutralFixtures].toSorted()).toEqual(PINNED);
     expect(ownFixtures.filter((f) => neutralFixtures.includes(f))).toEqual([]);
   });
@@ -788,10 +836,16 @@ describe("the omp corpus", () => {
 // through its own kind-agnostic filter; asserting the kinds directly here is what makes the claim in
 // omp/index.ts's header, "no interactive kind but those four lists", a test rather than a comment.
 describe("ompBuildBlocks emits nothing but raw, bar the four lifted screens", () => {
-  it.each(allOmpFixtures.filter((f) => !LIFTED.has(f)))("%s builds only raw blocks", (name) => {
+  it.each(allOmpFixtures.filter((f) => !LIFTED.has(f) && !SIGN_IN.has(f)))("%s builds only raw blocks", (name) => {
     const blocks = ompAdapter.buildBlocks(fixtureLines(name));
     expect(blocks.length).toBeGreaterThan(0);
     expect(blocks.map((b) => b.kind)).toEqual(blocks.map(() => "raw"));
+  });
+
+  // The `/login` box over its sign-in field (harness/sign-in-card.ts) is a `box-text`: it prints no key
+  // and owns no keyboard, so it does not widen the claim above.
+  it.each([...SIGN_IN].toSorted())("%s builds the sign-in card, and nothing else but the raw above it", (name) => {
+    expect(ompAdapter.buildBlocks(fixtureLines(name)).map((b) => b.kind)).toEqual(["raw", "box-text"]);
   });
 
   it.each([...LIFTED].toSorted())("%s builds one prompt-select, and nothing else but the raw above it", (name) => {
@@ -814,6 +868,7 @@ describe("ompBuildBlocks emits nothing but raw, bar the four lifted screens", ()
         "composerReady", // the pre-flight's refusal
         "dialogDetectors", // names for the card's report, read only (ADR 0123 amendment 2026-10-28)
         "modalOnScreen", // positive evidence a modal is up: the card's fifth condition
+        "prepareDisplay", // reflow boxed shell output after the readers have finished
         "replyChunks", // lossless transport plan, not a dialog action
         "draftIsOpaque", // never take over an opaque paste chip as literal text
         "extractInputDraft", // the stranded-draft preview + the type-then-verify half

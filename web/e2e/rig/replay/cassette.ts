@@ -196,9 +196,30 @@ function marksOf(text: string): string[] {
 /** Each mark as a standalone word: never inside a longer word or an id. */
 const markRe = (mark: string): RegExp => new RegExp(`(?<![A-Za-z0-9_])${mark}(?![A-Za-z0-9])`, "gu");
 
+/**
+ * The optional subject of a walky header line (bridge/walky/types.ts `formatHeader`): `about "<subject>"`
+ * sits right after the sender's quoted label (and the word `outside`), before ` reply to <id>`, the nudge
+ * mark's colon or the end of the line. A subject is free text a model chooses, so a header with one and
+ * the same header without it are the same prompt. A subject holds only the characters of
+ * `SUBJECT_CHAR_CLASS` (web/src/lib/walky-subject.ts), never a quote, a backslash or a newline, so it is
+ * one quoted run and the pattern spells that class out. The fold starts at a line that begins with the
+ * header and takes only that part. A body line that starts with `[walky-talky` was given a leading space
+ * by `escapeBody`, so no body line matches.
+ */
+const WALKY_SUBJECT = /^(\[walky-talky \S+\] from (?:agent \S+(?: on \S+)? in |operator )"[^"\n]*"(?: outside)?) about "[A-Za-z0-9 .,_/#+'?%@=-]+"(?= reply to |:|$)/gmu;
+
+/**
+ * The text with the subject of each walky header line folded away. normalizeText does it for a prompt as
+ * it is stored or read, and matchKeyOf does it again on both sides of a compare, because a cassette
+ * recorded before this fold keeps its subject in the stored prompt.
+ */
+export function foldWalkySubject(text: string): string {
+  return text.replace(WALKY_SUBJECT, "$1");
+}
+
 /** Replace every literal (longest first), then every volatile value by its class marker. */
 export function normalizeText(text: string, literals: readonly Literal[] = []): string {
-  let out = replaceLiterals(text, literals);
+  let out = foldWalkySubject(replaceLiterals(text, literals));
   const marks = marksOf(out);
   for (const { name, re } of VOLATILE) out = out.replace(re, `<${name}>`);
   for (const mark of marks) out = out.replace(markRe(mark), "<mark>");
@@ -440,12 +461,35 @@ const SESSION_REMINDER = /^<system-reminder>\nToday: [^\n]*\n<\/system-reminder>
 const LEADING_REMINDERS = /^(?:<system-reminder>\n(?:(?!<\/system-reminder>)[\s\S])*<\/system-reminder>\n)+/u;
 
 /**
- * What a request is matched on: its digest with the session reminders left out of the prompt (omp's and
- * Claude's). Computed from a stored entry's summary and from a live request alike, so the cassettes keep
- * their digests.
+ * Claude Code's record of a local slash command (`/model` from the picker cases 1 and 22): the
+ * `<command-name>`, `<command-message>` and `<command-args>` lines and the command's
+ * `<local-command-stdout>`. Claude puts them in front of the NEXT prompt it sends, whichever case that
+ * is: in a run where case 8 sends the nudge it rides that nudge, and in a run where case 8 fails before
+ * pi sends it, it rides case 6's prompt instead (2026-11-14, Claude Code 2.1.325). The match key leaves
+ * the leading blocks out, the same way as the reminders.
+ */
+const LEADING_LOCAL_COMMANDS = /^(?:\s*<(command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat)>(?:(?!<\/\1>)[\s\S])*<\/\1>)+\s*/u;
+
+/** A prompt with its leading session blocks (omp's reminder, Claude's reminders and local commands) left out. */
+function withoutLeadingBlocks(prompt: string): string {
+  let rest = prompt.replace(SESSION_REMINDER, "");
+  for (let i = 0; i < 8; i++) {
+    const next = rest.replace(LEADING_REMINDERS, "").replace(LEADING_LOCAL_COMMANDS, "");
+    if (next === rest) return rest;
+    rest = next;
+  }
+  return rest;
+}
+
+/**
+ * What a request is matched on: its digest with the session blocks left out of the prompt (omp's and
+ * Claude's) and the subject of a walky header folded away. Computed from a stored entry's summary and
+ * from a live request alike (every compare, matchTurn, matchTurnAcross and matchSide, goes through it),
+ * so the cassettes keep their digests and a recording that holds a subject matches a prompt without one,
+ * and the reverse.
  */
 export function matchKeyOf(summary: RequestSummary): string {
-  const prompt = summary.prompt.replace(SESSION_REMINDER, "").replace(LEADING_REMINDERS, "");
+  const prompt = foldWalkySubject(withoutLeadingBlocks(summary.prompt));
   return prompt === summary.prompt ? digestOf(summary) : digestOf({ ...summary, prompt });
 }
 

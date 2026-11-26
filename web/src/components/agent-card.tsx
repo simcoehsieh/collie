@@ -1,23 +1,28 @@
-import { memo, useState } from "react";
-import { Check, TerminalSquare } from "lucide-react";
+import { memo, useEffect, useState } from "react";
+import { Check } from "lucide-react";
 
 import { shownStatus } from "@/lib/triage";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { LIST_ROW_CORNERS } from "@/components/ui/list-group";
+import { DraftMark } from "@/components/ui/draft-mark";
+import type { Scope } from "@/lib/scope";
 import { UnseenMark } from "@/components/ui/unseen-mark";
 import { Card } from "@/components/ui/card";
 import { ShellBadge, StatusBadge, StatusDot } from "@/components/status-badge";
-import { AgentIcon } from "@/components/agent-icon";
+import { AgentTile } from "@/components/agent-tile";
 import { PaneMeta } from "@/components/pane-meta";
 import { PaneHint } from "@/components/pane-hint";
 import { PaneBadge } from "@/components/pane-badge";
 import { BranchLabel } from "@/components/ui/branch-label";
 import { timeAgoShort } from "@/lib/format";
 import { FORK_BRANCH_LABEL_ON } from "@/lib/fork-shape";
+import { MatchText } from "@/components/ui/match-text";
+import { viaLabelKey, type PaneMatch } from "@/lib/pane-filter";
 import { paneGitHead } from "@/lib/git-head";
 import { paneProgress, paneSubtitle } from "@/lib/pane-marks";
 import { Progress } from "@/components/ui/progress";
+import { paneRowKey, paneSpaceKey, tabKey } from "@/lib/hosts";
 import { paneCwdLine, paneName, panePlaceParts, soleTabName } from "@/lib/pane-name";
 import { canonicalAgent } from "@/lib/operator-scope";
 import { statusLabel, statusLabelPast } from "@/lib/types";
@@ -28,6 +33,10 @@ import { useLongPress } from "@/hooks/use-long-press";
 import { usePromptPeek } from "@/hooks/use-prompt-peek";
 import { buzz } from "@/lib/haptics";
 import { t } from "@/lib/i18n";
+import { PRESS_REACH_ROW } from "@/components/ui/tap-target";
+import { useOpeningShown } from "@/lib/pane-opening";
+import { cancelPress, clearPress, markPressHeld, redirectClick, releasePress, rememberPress } from "@/lib/press-memory";
+import { Icon } from "@/components/icons/icon";
 
 interface AgentCardProps {
   agent: AgentView;
@@ -42,7 +51,7 @@ interface AgentCardProps {
   /** The finger landed on the row: the moment to start the pane's read (lib/pane-prefetch.ts). */
   onPress?: () => void;
   /**
-   * A hold on the row (450ms, or `contextmenu`: a right-click, the Menu key, Android's own long
+   * A hold on the row (500ms, or `contextmenu`: a right-click, the Menu key, Android's own long
    * press) opens the pane's actions sheet instead of the pane (ADR 0070). The click that ends the hold
    * is swallowed, so a hold never also opens the pane. Omit and the row has no hold at all.
    */
@@ -94,6 +103,19 @@ interface AgentCardProps {
    * which draws its own saved copy; nothing on it acts from cache (spec 11).
    */
   stale?: boolean;
+  /**
+   * How the session filter's query matched this row (lib/pane-filter.ts, M97). Given, the matched letters
+   * of the name, branch, space and tab are marked (`MatchText`), and a row that matched only in a field it
+   * does not draw (its folder, its agent, its machine) says that field on line 2 in place of the place,
+   * in the same line box. Absent, with no query, the row is drawn exactly as it was.
+   */
+  match?: PaneMatch | undefined;
+  /**
+   * The pane's own address (`paneScope`, lib/hosts.ts): the scope its composer saves a draft under, so the
+   * row can say "this pane holds an unsent draft" with the pencil (ui/draft-mark.tsx). Absent: the lead's
+   * primary session, which is every pane of a solo install.
+   */
+  draftScope?: Scope | undefined;
 }
 
 /** The row's text: line 1's name, and line 2's two runs. */
@@ -180,15 +202,30 @@ function StatusLine({ line, at }: { line?: string; at?: number }) {
 // does the same thing for the same `a`, and comparing it would defeat the memo on every tick. The
 // bargain: a caller that changes what "open this row" MEANS without changing any other prop is not
 // re-rendered; no caller does that (the scope a row opens into is fixed by the list it is in).
-export const AgentCard = memo(AgentCardImpl, (a, b) =>
-  a.agent === b.agent &&
-  a.scope === b.scope &&
-  a.statusStyle === b.statusStyle &&
-  a.density === b.density &&
-  a.id === b.id &&
-  // Presence only, like `onClick`: the dashboard's hold handler is an inline arrow too.
-  (a.onHold === undefined) === (b.onHold === undefined),
-);
+//
+// EVERY OTHER PROP IS COMPARED (1.30.1 merge). The comparator used to name its props one by one, and
+// the props upstream added since (`match`, `draftScope`, `unseen`, `tint`, `stale`, `glideKey`) were
+// silently left out of it: a session filter's marks and a draft's pencil on another machine never
+// reached a row whose `agent` had not changed. Handlers are compared by presence, for the reason above;
+// `draftScope` by value, because each list builds it fresh per render (`paneScope`).
+export const AgentCard = memo(AgentCardImpl, sameCardProps);
+
+function sameCardProps(a: AgentCardProps, b: AgentCardProps): boolean {
+  // SAFETY: the keys of two AgentCardProps objects are AgentCardProps keys.
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof AgentCardProps>;
+  for (const key of keys) {
+    const x = a[key];
+    const y = b[key];
+    if (typeof x === "function" || typeof y === "function") {
+      if ((x === undefined) !== (y === undefined)) return false;
+    } else if (key === "draftScope") {
+      if (a.draftScope?.host !== b.draftScope?.host || a.draftScope?.session !== b.draftScope?.session) return false;
+    } else if (x !== y) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function AgentCardImpl({
   agent,
@@ -203,13 +240,30 @@ function AgentCardImpl({
   unseen = false,
   tint = false,
   stale = false,
+  match,
+  draftScope,
 }: AgentCardProps) {
   useLocale();
+  // The read for this row's pane is out and has taken longer than the glide waits (lib/pane-opening.ts).
+  const opening = useOpeningShown(glideKey);
   // Inert when `onHold` is undefined: every handler returns at once, the native context menu stays,
   // and no click is swallowed, so a row with no hold behaves exactly as it did.
-  const hold = useLongPress(onHold);
+  // THE PRESS, REMEMBERED (lib/press-memory.ts). One symbol per mounted row: the click that ends a press
+  // is aimed at whatever stands under the finger when it lifts, and a list that moved in between aims it
+  // at a neighbour. The neighbour finds this row's press in memory and opens THIS row instead.
+  const [me] = useState(() => Symbol("agent-row"));
+  // A row that unmounts under the finger takes its press with it: nothing will lift on it.
+  useEffect(() => () => cancelPress(me), [me]);
+  const hold = useLongPress(
+    onHold &&
+      (() => {
+        markPressHeld(me);
+        onHold();
+      }),
+  );
   const isShell = agent.kind === "shell";
-  const blocked = agent.status === "blocked";
+  // A pane that stopped on an error loses the tint once seen, as its dot does (shownStatus).
+  const blocked = shownStatus(agent) === "blocked";
   const inTab = scope === "tab";
   // ── THE WORKSPACE-GROUPED ROW CARRIES ITS TAB, AT ONE HEIGHT ─────────────────
   // Under a WORKSPACE heading (lib/pane-groups.ts) line 2 has one fact left worth saying: the tab.
@@ -323,6 +377,19 @@ function AgentCardImpl({
   const detailTail = promoteTail ? null : withheldTail;
   // THE BRANCH LEADS LINE 2 upstream (1.18.0). FORK: not on this install's row (lib/fork-shape.ts) —
   // the row's standing shape is one line per pane, and the branch would bring a second line back.
+  // A RENAME FADES (ui/crossfade-text.tsx): the pane's name, its space and its tab. The tail is a tab's
+  // name only when the row draws the tab; a live title or a folder path is not a name someone gave.
+  const tailFade = nameIsTab || inTab ? undefined : tabKey(agent.host, agent.tabId);
+  // THE FILTER'S MARKS (M97). A range indexes the string `paneFields` read, which is the string drawn
+  // here, except the tab: a one-pane tab named for the pane draws the live title in its place, so no tab
+  // mark applies then. The tab of a `tab` scope row is the path, not a tab.
+  const marks = match?.hit.marks;
+  const tabMarks = nameIsTab || inTab ? undefined : marks?.tab;
+  const leadMarks = inTab ? undefined : marks?.space;
+  // A field the row does not draw (its folder, agent or machine) that is the reason for the match takes
+  // line 2, in the slot the line already has, so the reason is on the row and the row keeps its height.
+  const via = match?.hit.via ?? null;
+  const viaLabel = via === null ? null : viaLabelKey(via);
   const head = FORK_BRANCH_LABEL_ON ? paneGitHead(agent) : null;
   // A durable program's own line under the title (WIRE.md 7.11). A flat row has a stated 44px, so there the
   // subtitle TAKES the detail slot (a program's panes share one workspace heading, and the subtitle is the
@@ -336,7 +403,7 @@ function AgentCardImpl({
   // A workspace-grouped row whose tab has no name of its own reads its position instead — `tab 2` —
   // via `tabTitle` (`lib/pane-name.ts`) — or, when the raw label carries no digit at all, nothing:
   // the slot is then skipped outright, unless the branch fills it.
-  const skipBlankSlot = inPlace && detailTail === null && head === null;
+  const skipBlankSlot = inPlace && detailTail === null && head === null && via === null;
   // The dot leads line 1, INLINE, ahead of the tile — not on the tile's corner. The corner was
   // right at `size-9`: a 10px badge on a 36px tile is a badge. On a 16px tile it is most of the
   // artwork, and shrinking it to fit kills the one glance cue the row has — the resting states are
@@ -395,14 +462,36 @@ function AgentCardImpl({
         type="button"
         // Upstream hands the tap its own button (the glide's origin); the fork's button is this inner
         // one, so the glide attributes and the press ride here rather than on the Shell.
-        onClick={(e) => onClick(e.currentTarget)}
+        aria-busy={opening || undefined}
+        // Upstream 1.29's press memory (lib/press-memory.ts): a tap lands on the row the finger went down on.
+        onClick={(e) => {
+          const route = redirectClick(me, e.detail > 0);
+          if (route === "own") onClick(e.currentTarget);
+          else if (route !== "swallow") route();
+        }}
         // FORK: the hook needs the iOS callout and selection off the element it times (see its
         // note); `data-pane-row` is what the desktop hotkeys walk with j/k (hooks/use-hotkeys.ts).
         {...hold}
-        // After the spread, so the long-press timer and upstream's prefetch both hear the press.
+        // After the spread, so the long-press timer, upstream's prefetch and the press memory all hear the press.
         onPointerDown={(e) => {
+          const row = e.currentTarget;
+          // A right or middle button is no tap: it clears whatever press is in memory instead of starting one.
+          if (e.button === 0) rememberPress(me, () => onClick(row));
+          else clearPress();
           hold.onPointerDown(e);
           onPress?.();
+        }}
+        onPointerUp={(e) => {
+          hold.onPointerUp(e);
+          releasePress(me);
+        }}
+        onPointerCancel={(e) => {
+          hold.onPointerCancel(e);
+          cancelPress(me);
+        }}
+        // A mouse or pen dragged off the row ends the press. Not for a touch, whose `pointerleave` comes AFTER `pointerup`.
+        onPointerLeave={(e) => {
+          if (e.pointerType !== "touch") cancelPress(me);
         }}
         data-glide-origin={glideKey === undefined ? undefined : "pane"}
         data-glide-key={glideKey}
@@ -414,6 +503,8 @@ function AgentCardImpl({
           // its text by default, and losing this line in the 1.9.0 merge centred every row's second
           // line under its name.
           "w-full text-left",
+          // Upstream 1.29: while pressed, the scale's share of the hit area is given back (ui/tap-target.ts).
+          PRESS_REACH_ROW,
           onHold !== undefined && "select-none [-webkit-touch-callout:none]",
           // 14px, the same as the card's own padding. A flat row now sits inside a 1px-bordered
           // ListGroup, so its content lands on the same x as a card row's content BY CONSTRUCTION
@@ -479,10 +570,10 @@ function AgentCardImpl({
                 when the row opens it (`data-glide`, lib/glide.ts); they mean nothing otherwise. */}
             {isShell ? (
               <div data-glide="tile" className="flex size-4 shrink-0 items-center justify-center rounded-sm border bg-muted">
-                <TerminalSquare className="size-2.5 text-muted-foreground" />
+                <Icon name="shell-pane" className="size-2.5 text-muted-foreground" />
               </div>
             ) : (
-              <AgentIcon agent={agent.agent} className="size-4" glide="tile" />
+              <AgentTile pane={agent} className="size-4" surface={flat ? "ring-background" : "ring-card"} glide="tile" />
             )}
             {/* No longer `flex-1`: that let the name claim the whole line, which pushed the unseen
                 dot all the way to the far end, beside the meta, instead of beside the NAME. It now
@@ -490,7 +581,7 @@ function AgentCardImpl({
                 sits right after whatever survives the truncation. `PaneMeta`'s own `ml-auto` is what
                 claims the row's spare width now, so it still lands at the end. */}
             <span data-glide="name" className="min-w-0 truncate self-baseline font-medium">
-              {primary}
+              <MatchText text={primary} ranges={marks?.name} fade={paneRowKey(agent)} />
             </span>
             {/* A finished pane you haven't opened yet: the square (ui/unseen-mark.tsx). Right after
                 the name, never before it, and its slot is reserved on a flat row so the name
@@ -498,6 +589,9 @@ function AgentCardImpl({
             {/* The program's small mark (a count, or a short word), 16px like the tile so line 1 holds
                 its height. Nothing without one. */}
             <PaneBadge pane={agent} className="shrink-0 self-center" />
+            {/* An unsent draft this device holds for the pane: the muted pencil, after the badge. Its slot is
+                reserved on a flat row, as the unseen mark's is. */}
+            <DraftMark scope={draftScope} paneId={agent.paneId} reserve={flat} />
             <UnseenMark on={unseen} reserve={flat} className="ml-2" />
             <PaneMeta
               host={agent.host}
@@ -512,12 +606,20 @@ function AgentCardImpl({
               its own is a one-line row. A workspace-grouped row is the exception: its slot is
               always there, holding the tab's name or its position — UNLESS neither is available,
               which skips the slot outright and centres the name in the 44px row instead. */}
-          {subtitleInSlot && (
+          {subtitleInSlot && via === null && (
             <div data-slot="agent-row-detail" className="h-4 min-w-0 truncate text-xs leading-4 text-muted-foreground">
               {subtitle}
             </div>
           )}
-          {!subtitleInSlot && !skipBlankSlot && (inPlace || hasRest || head !== null) && (
+          {via !== null && match !== undefined && (
+            <div data-slot="agent-row-detail" className={cn("flex min-w-0 items-baseline gap-1 text-xs text-muted-foreground", flat && "h-4 items-center")}>
+              {viaLabel !== null && <span className="shrink-0 text-muted-foreground/70">{t(viaLabel)}</span>}
+              <span data-slot="agent-row-via" className="min-w-0 flex-1 truncate">
+                <MatchText text={match.fields[via]} ranges={marks?.[via]} />
+              </span>
+            </div>
+          )}
+          {via === null && !subtitleInSlot && !skipBlankSlot && (inPlace || hasRest || head !== null) && (
             <div
               data-slot="agent-row-detail"
               className={cn(
@@ -529,7 +631,7 @@ function AgentCardImpl({
             >
               {head !== null && (
                 <>
-                  <BranchLabel head={head} className={cn("shrink", hasRest && "max-w-[78%]")} />
+                  <BranchLabel head={head} ranges={marks?.branch} className={cn("shrink", hasRest && "max-w-[78%]")} />
                   {hasRest && (
                     // Two facts side by side rather than one containing the other, so a middot, not
                     // the place's own crumb.
@@ -543,7 +645,7 @@ function AgentCardImpl({
                 // The unnamed tab's position, a shade lighter than an ordinary tab name so it never
                 // reads as one.
                 <span className="min-w-0 flex-1 truncate text-muted-foreground/70">
-                  {detailTail}
+                  <MatchText text={detailTail} ranges={tabMarks} fade={tailFade} />
                 </span>
               ) : (
                 <>
@@ -552,7 +654,9 @@ function AgentCardImpl({
                       space gives up width first; the tab takes the rest. A positional tail (`tab
                       2`) takes the same shade-lighter ink here as it does alone above. */}
                   {detailLead !== null && (
-                    <span className="min-w-0 shrink truncate">{detailLead}</span>
+                    <span className="min-w-0 shrink truncate">
+                      <MatchText text={detailLead} ranges={leadMarks} fade={paneSpaceKey(agent)} />
+                    </span>
                   )}
                   {detailLead !== null && detailTail !== null && (
                     // The place's own separator, the same glyph the joined form uses (PLACE_SEP): a
@@ -569,7 +673,7 @@ function AgentCardImpl({
                         lines.tailPositional && "text-muted-foreground/70",
                       )}
                     >
-                      {detailTail}
+                      <MatchText text={detailTail} ranges={tabMarks} fade={tailFade} />
                     </span>
                   )}
                 </>
@@ -614,6 +718,9 @@ function AgentCardImpl({
             className="pointer-events-none absolute inset-x-3.5 bottom-0 w-auto"
           />
         )}
+        {/* THE ROW IS OPENING (upstream 1.29): a 2px bar along its top, drawn over the row's own box while
+            the pane's read is out past the glide's wait. The progress hairline owns the bottom. */}
+        {opening && <span aria-hidden="true" className="row-opening pointer-events-none absolute inset-x-3.5 top-0" />}
       </button>
 
       {peek !== null && (

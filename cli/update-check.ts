@@ -37,7 +37,7 @@ import { EXIT, type Io } from "./io.ts";
 import { type LinkReader, realLinkFs } from "./link.ts";
 import { agentFilePath, agentLabel, unitFilePath, unitName } from "./unit.ts";
 import { supervisionTier } from "./lifecycle.ts";
-import { queryTask } from "./task-scheduler.ts";
+import { queryTask, TASK_QUERY_PATIENT_MS } from "./task-scheduler.ts";
 import {
   type RemoteResult,
   type RemoteRunner,
@@ -288,6 +288,19 @@ const SENDS_CHECK_PREFIX = "sends-";
  * Doctor's own error severity is the red: it has already decided which of its findings is
  * actionable. Its warnings ride along as amber, and its `skipped` findings say nothing at all —
  * a check that could not run is not evidence that an update would fail.
+ *
+ * Crew state reaches the lead's own move at FOUR gates, and the ADR 0050 rule changed only the first
+ * two. The two terminal gates still refuse, and this table is the place that says so:
+ *
+ *   gate                                          reads it                before   after
+ *   `doctorCheck`, via doctor's `reach`, `clock`  the card's button       red      amber
+ *   `mergedUpdateVerdict`, an `unknown` row       the tap, POST /api/update  blocks  tolerated when absent
+ *   `skewCheck`, on the CLI member walk           `collie update --check` red      unchanged
+ *   `preflightGate` (`cli/crew-update.ts`)        `collie crew update`    refuses  unchanged
+ *
+ * Known gap: the LOCAL list was not audited under the same rule. `web-dist`'s remedy is `collie build`,
+ * which an update performs, so it is arguably not a precondition either. The end state is an explicit
+ * allowlist of the doctor ids that really are update preconditions, failing safe to amber on a rename.
  */
 export async function doctorCheck(deps: UpdateCheckDeps): Promise<PreflightCheck> {
   let findings: readonly Finding[];
@@ -327,7 +340,7 @@ export async function doctorCheck(deps: UpdateCheckDeps): Promise<PreflightCheck
   // ── A CREW ERROR IS AMBER, AND IS REPORTED BY CHECK ID ────────────────────
   // By ID, never by the finding's `detail`. Every check's reason is rendered verbatim on the phone,
   // in the update card's preflight list, and a red one also becomes the card's `blockedReason`. The
-  // detail is free prose written for a terminal: `reach` builds `minibuch at minibuch:8788 — <why>`,
+  // detail is free prose written for a terminal: `reach` builds `workshop at workshop:8788 — <why>`,
   // so a real host and port would ride this reason into the phone UI, a screenshot and a log. It is
   // No preflight reason is translated, so the choice here is between an untranslated IDENTIFIER and
   // an untranslated SENTENCE — and the card already prints check ids in monospace beside translated
@@ -697,13 +710,15 @@ export function serviceCheck(deps: UpdateCheckDeps): PreflightCheck {
     // be there. This branch was missing, and the systemd one below refused every update from the
     // phone with "no systemd user unit" (M43 spec 08 rehearsal, 2026-10-02).
     const name = agentLabel(deps.ctx.instance);
-    const task = queryTask(deps.exec, name, deps.host);
-    if (task === undefined) {
-      return amber("service", `Task Scheduler could not be asked about the task ${name} (no PowerShell), and the update will still try to restart it`);
+    const task = queryTask(deps.exec, name, deps.host, TASK_QUERY_PATIENT_MS);
+    // Amber, never red: a query that timed out is not a missing task, and a red here would block the
+    // phone's Update button on a machine whose task is fine (#762).
+    if (task.kind === "unknown") {
+      return amber("service", `Collie could not check the Task Scheduler task ${name} in time (${task.why}), and the update can go on`);
     }
-    return task === null
+    return task.kind === "absent"
       ? red("service", `no Task Scheduler task ${name}, so an update would have nothing to restart`, "collie start")
-      : green("service", `the Task Scheduler task ${name} is ${task.state}, and the update can restart it`);
+      : green("service", `the Task Scheduler task ${name} is ${task.task.state}, and the update can restart it`);
   }
   if (tier === "unsupervised") {
     return amber(
@@ -909,7 +924,17 @@ async function memberChecks(
  */
 export const PROTOCOL_FLOOR_VERSION = "1.8.0";
 
-/** The lead's own version from which the floor is enforced: the release that dropped the overlap. */
+/**
+ * The lead's own version from which the floor is enforced: the release that dropped the overlap.
+ *
+ * A member that does not answer has no floor check, because the check needs its version. A guard for
+ * that was written and deleted: it compared the lead's own version against this constant, and every
+ * binary that contains the guard is newer than it, so it could not fire. It would have come alive at
+ * the next protocol bump and then fired for the whole overlap window, not at the crossing. The edge is
+ * accepted, and the next protocol bump must decide the silent-member case with two facts in hand: the
+ * target version (`upstreamCheck`) and the member's last reported version, which the lead holds in
+ * `CrewRegistry` as a lower bound while the member stays enrolled.
+ */
 const FLOOR_ENFORCED_FROM = "1.9.0";
 
 /** A plain `X.Y.Z` release version, the only shape this check is willing to call old. */

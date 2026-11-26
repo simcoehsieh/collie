@@ -3,6 +3,7 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { en } from "@/lib/i18n/messages/en";
 
 import { fill, installApiStub } from "./fixtures/api";
+import { actionsButton, openSwitcher } from "./fixtures/actions";
 
 // THE OWNER'S FIVE TILES, in a real browser. «при закрытии и открытии браузера оставались те же
 // проекты в которых я работал до закрытия браузера». One browser context is one browser: its pages
@@ -59,8 +60,16 @@ async function openTab(context: BrowserContext, path: string): Promise<Page> {
   return page;
 }
 
+/**
+ * A pane's row on the dashboard. The wide layout also repeats a session that needs the person in a band above
+ * the grid (ADR 0158), a card for the same pane with the same name. That copy carries no DOM id: the row in its
+ * Space does (`pane-row-...`). The row in its Space is the one every viewport draws once, so it is the one named.
+ */
 const paneRow = (page: Page, agent: Agent) =>
-  page.getByRole("main").getByRole("button", { name: new RegExp(`^${agent} logo ${agent}`, "u") });
+  page
+    .getByRole("main")
+    .getByRole("button", { name: new RegExp(`^${agent} logo ${agent}`, "u") })
+    .and(page.locator('[id^="pane-row-"]'));
 
 const STATUS_WORDS = [
   en["status.label.blocked"],
@@ -73,7 +82,7 @@ const STATUS_WORDS = [
 /** A row of the switcher or the wide sidebar: the mark on its logo may say the pane's status, so the name is "codex logo working codex ...". */
 const sidebarRow = (agent: Agent) => ({ name: new RegExp(`^${agent} logo (?:(?:${STATUS_WORDS}) )?${agent}`, "u") });
 
-const paneSwitcher = (page: Page) => page.getByRole("button", { name: en["chat.switcher.aria"] });
+const paneSwitcher = (page: Page) => actionsButton(page);
 
 /** The wide layout has a pane rail instead of the switcher, and no phone header. */
 const isWide = (page: Page) => (page.viewportSize()?.width ?? 0) >= 1024;
@@ -113,7 +122,7 @@ async function moveToPane(page: Page, agent: Agent) {
     await page.getByRole("complementary", { name: en["wide.sidebar.label"] }).getByRole("button", row).click();
     return;
   }
-  await paneSwitcher(page).click();
+  await openSwitcher(page);
   await page.getByRole("dialog", { name: en["chat.switcher.aria"] }).getByRole("button", row).click();
 }
 
@@ -131,7 +140,10 @@ async function moveInsideApp(page: Page, tile: Tile) {
     await slotRecorded(page, tile.slot, tile.address);
     return;
   }
-  await expect(paneControl(page, tile.opens === "claude" ? PANE_A : PANE_B)).toBeVisible();
+  // The pane itself, not only a button that looks the same: the dashboard's header draws an Actions button
+  // too, so on a phone `paneControl` is visible before the tap has left the dashboard. `openSwitcher`
+  // waits for the drawn pane (fixtures/actions.ts says why the URL alone is not enough).
+  await paneShown(page, `${tile.opens === "claude" ? PANE_A : PANE_B}${tile.session === undefined ? "" : SCOPED}`);
   await moveToPane(page, tile.movesTo);
   await paneShown(page, tile.address);
   await slotRecorded(page, tile.slot, tile.address);
@@ -215,7 +227,7 @@ test("@oracle:requirement @req:SLOT-4 a restored tile keeps storing: the next re
 
   const restored = await openTab(context, "/slot/1");
   await paneShown(restored, PANE_A);
-  await paneSwitcher(restored).click();
+  await openSwitcher(restored);
   await restored.getByRole("dialog", { name: en["chat.switcher.aria"] }).getByRole("button", sidebarRow("codex")).click();
   await paneShown(restored, PANE_B);
   await slotRecorded(restored, 1, PANE_B);

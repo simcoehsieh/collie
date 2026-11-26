@@ -11,23 +11,27 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { BatteryLow, Settings } from "lucide-react";
+import { BatteryLow } from "lucide-react";
+import { useLocation } from "react-router";
 
 import { isConnecting } from "@/lib/connection";
 import { useNav } from "@/hooks/use-nav";
 import { t } from "@/lib/i18n";
+import { shortcutTarget } from "@/lib/shortcuts/target";
 import { cn } from "@/lib/utils";
 import { useLocale } from "@/hooks/use-locale";
-import { useMuxLogoUrl, useMuxName } from "@/lib/mux-capability";
+import { useMuxLogo, useMuxName } from "@/lib/mux-capability";
 import { BRAND, BRAND_WORD } from "@/lib/brand";
 import { useConnectionLost, useConnectionTrouble } from "@/hooks/use-connection-lost";
 import { useLoadingStalled } from "@/hooks/use-loading-stalled";
 import { useLowPower } from "@/hooks/use-dash-prefs";
 import { useOnline } from "@/hooks/use-online";
-import { settingsPath } from "@/lib/nav";
+import { homePath, resolveHomeScope, settingsPath } from "@/lib/nav";
+import { requestBundleFocus, useBundleApply } from "@/lib/bundle-apply";
+import { useReconnected } from "@/lib/reconnected";
 import { useOptionalRootData } from "@/lib/route-data";
 import { releaseOffered } from "@/lib/update-ribbon";
-import { CollieHome } from "@/components/collie-home";
+import { CollieHome, type MarkTarget } from "@/components/collie-home";
 import type { MarkState } from "@/components/meow-mark";
 import { AlphaBar } from "@/components/alpha-bar";
 import { Collapse } from "@/components/ui/collapse";
@@ -35,6 +39,8 @@ import { SectionLabel } from "@/components/ui/section-label";
 import type { BridgeStatus } from "@/lib/types";
 import type { Scope } from "@/lib/scope";
 import { MAINTAINER_MANAGED_UPDATES } from "@/lib/fork-shape";
+import { Icon } from "@/components/icons/icon";
+import { NAV_EDGE, RECESS_ACCENT } from "@/components/ui/nav-edge";
 
 /** What a route claims about the SHAPE of the shared row, as opposed to the content it portals into
  *  it. These are the three things the shell itself has to draw differently, and every one of them is
@@ -57,8 +63,11 @@ interface HeaderClaim {
    *  terminal mirror with a column count of its own: a 640px column minus its 16px gutters clips an
    *  80-column mirror, and a 768px one clips a 120-column mirror. A dashboard row has no such
    *  number. AgentChat's wrapper carries the measurement and the same four classes; the two must
-   *  not drift, or the header and the mirror stop sharing a right edge. */
-  width: "column" | "wide" | "full";
+   *  not drift, or the header and the mirror stop sharing a right edge.
+   *
+   *  A NUMBER is a column of exactly that many px, centred: the dashboard on a large screen, whose grid of
+   *  Spaces sets its own width (`lib/wide-dashboard.ts`, ADR 0158). */
+  width: "column" | "wide" | "full" | number;
   /** The route has taken the whole row (Settings, Crew, and either find bar). The shell then draws
    *  no mark, no caption and no slots — see `RouteHeader`. */
   override: boolean;
@@ -73,20 +82,30 @@ interface HeaderClaim {
    *  Keeping the inset is deliberate: the notch is not screen a mirror could use anyway, and a route
    *  that took the inset over would double it against the header's own the moment the row came back. */
   hidden: boolean;
+  /** An agent is starting on this screen: the mark turns with most of its beads in the info colour
+   *  (`CollieHome`'s `starting`). A claim, not a prop on the mark, because the shell owns the mark. */
+  starting: boolean;
+  /** The large-screen dashboard (ADR 0158, addendum 2026-11-21): the bar spans the window on the navigation's
+   *  recess with the `NAV_EDGE` under it, and only its ROW keeps the numeric `width`, so the mark stays over the
+   *  grid's first column. The row is 48px, the pane view's top strip, so the top edge does not move between the
+   *  dashboard and a pane, and the mark is drawn at {@link NAV_MARK_PX}, the sidebar head's size. */
+  span: boolean;
 }
 
 // What a route gets when no route has claimed the row: the bare shell. This is the FORGOT case, and
 // it is deliberately benign rather than empty — the mark, the strip, the rule and the 60px floor are
 // all the shell's own, so a route that renders no <RouteHeader/> at all still gets a real header of
 // the right height. The one thing it cannot get wrong is the thing the operator was looking at.
-const UNCLAIMED: HeaderClaim = { wordmark: false, width: "full", override: false, hidden: false };
+const UNCLAIMED: HeaderClaim = { wordmark: false, width: "full", override: false, hidden: false, starting: false, span: false };
 
 function sameClaim(a: HeaderClaim, b: HeaderClaim): boolean {
   return (
     a.wordmark === b.wordmark &&
     a.width === b.width &&
     a.override === b.override &&
-    a.hidden === b.hidden
+    a.hidden === b.hidden &&
+    a.starting === b.starting &&
+    a.span === b.span
   );
 }
 
@@ -106,6 +125,10 @@ interface HeaderSlots {
 }
 
 const HeaderSlotContext = createContext<HeaderSlots | null>(null);
+
+/** The Collie mark's drawing on the large screen's navigation rows, in px: the pane view's sidebar head and the
+ *  dashboard's spanned header. Its tap box stays 44px. */
+export const NAV_MARK_PX = 32;
 
 /**
  * WHERE THE ONE HEADER STANDS ON A LARGE SCREEN (ADR 0120). On the pane route at 600px and up the
@@ -224,6 +247,15 @@ export function AppHeaderHost({ bridge, error, herd = "idle", lastSeenAt, childr
   // Which icon the lost badge on the mark wears: the phone's own offline flag, the same fact the
   // strip's sentence turns on. Read here, beside `lost`, so the mark stays a function of its props.
   const online = useOnline();
+  // A new app build being applied on this phone (`lib/bundle-apply.ts`). The mark carries it, which is
+  // the band's old download row moved onto the mark (2026-11-06), and it changes what a tap does.
+  const applying = useBundleApply() !== null;
+  // The link just came back after a bar the operator saw (`lib/reconnected.ts`): one green turn of
+  // the mark, which is the band's old "Connected" strip moved onto the mark (2026-11-07). The tap
+  // keeps its ordinary meaning.
+  const reconnected = useReconnected();
+  const nav = useNav();
+  const { pathname, search, state } = useLocation();
   // What this collie drives, printed beside the wordmark. It ALWAYS describes the LOCAL collie and
   // never changes with the viewed scope: `/api/config`'s mux block is this bridge's own, and a peer's
   // is not fetched (the crew link carries runtime data, not a second config channel). So on `?h=peer`
@@ -231,8 +263,9 @@ export function AppHeaderHost({ bridge, error, herd = "idle", lastSeenAt, childr
   // built on, which is what a support question needs.
   const mux = useMuxName();
   // The mark that goes with that name, served by the bridge from the ADAPTER's own bytes. Empty
-  // whenever no logo was published, and empty renders nothing — see useMuxLogoUrl.
-  const muxLogo = useMuxLogoUrl();
+  // whenever no logo was published, and empty renders nothing — see useMuxLogo. While the bytes are
+  // still being read, `held` keeps the mark's box in place so the word does not move.
+  const { url: muxLogo, held: muxLogoHeld } = useMuxLogo();
 
   const [center, setCenter] = useState<HTMLElement | null>(null);
   const [right, setRight] = useState<HTMLElement | null>(null);
@@ -283,12 +316,32 @@ export function AppHeaderHost({ bridge, error, herd = "idle", lastSeenAt, childr
     [dockRow, undockRow, docked, trail],
   );
   const dockedRow = docked?.row ?? null;
+  // THE MARK'S TAP. Normally the route's own (`RouteHeader`'s `onHome`, which may be up one level or
+  // nothing at all). While the app is updating it is the DASHBOARD, from every route, because that is
+  // where the update line says what is happening; the flag asks the dashboard to bring that line into
+  // view once. On the dashboard already there is nowhere to go, and the dashboard reacts to the flag
+  // in place. Up, not down: the dashboard is every route's ancestor (ADR 0067). `upTo`, the move to
+  // one NAMED parent, and not `up`: from a pane opened out of a space, `up` steps back to the space.
+  // Not while `lost`, when the mark does not show the update and the tap keeps its ordinary meaning.
+  // WHICH of the two is the mark's own reading (`markReading` in collie-home.tsx), the same one that
+  // picks its state, so the tap goes where the mark points and nowhere else.
+  const onHome = (target: MarkTarget) => {
+    if (target === "update-line") {
+      requestBundleFocus();
+      if (pathname !== "/") nav.upTo(homePath(resolveHomeScope(pathname, search, state)));
+      return;
+    }
+    home.current?.fn?.();
+  };
   const homeMark = (paper?: string, markSize?: number) => (
     <CollieHome
-      onHome={() => home.current?.fn?.()}
+      onHome={onHome}
       trouble={trouble}
       lost={lost}
       state={herd}
+      applying={applying}
+      reconnected={reconnected}
+      starting={claim.starting}
       online={online}
       lastSeenAt={lastSeenAt}
       {...(paper === undefined ? {} : { paper })}
@@ -296,6 +349,9 @@ export function AppHeaderHost({ bridge, error, herd = "idle", lastSeenAt, childr
     />
   );
 
+  // A claim of a number of px (the large-screen dashboard's grid), as that number; the three words give null.
+  const claimedPx = claim.width === "column" || claim.width === "wide" || claim.width === "full" ? null : claim.width;
+  const spanned = dockedRow === null && claim.span;
   const header = (
     <>
       {/* A column, not a row: the sticky bar reserves the safe-area inset (see the class list), and
@@ -319,6 +375,7 @@ export function AppHeaderHost({ bridge, error, herd = "idle", lastSeenAt, childr
           route's own content column, so it inherited that column's width for free. Hoisted, it has to
           state it — otherwise the dashboard's 640px rule would silently become the viewport's. */}
       <header
+        data-slot="app-header"
         className={cn(
           "sticky top-0 z-20 flex flex-col border-b bg-band-ground",
           /*
@@ -340,12 +397,17 @@ export function AppHeaderHost({ bridge, error, herd = "idle", lastSeenAt, childr
           // reserved in the base string above. While a route has the row hidden (zen) there are no
           // two regions left to cut apart, so the edge goes transparent; nothing moves by a pixel
           // when it comes back.
-          claim.hidden ? "border-transparent" : "border-band-rule",
+          // Docked in a large screen's column the header closes on the firm edge (`--edge-firm`), 3:1 or more against
+          // the header and the transcript in every bundled theme: its own band, not a faint rule (2026-11-21).
+          claim.hidden ? "border-transparent" : spanned ? NAV_EDGE : dockedRow !== null ? "border-edge-firm" : "border-band-rule",
+          spanned && ["w-full bg-surface-recess [--band-ground:var(--surface-recess)] [--chrome:var(--surface-recess)]", RECESS_ACCENT],
           dockedRow === null && claim.width === "column" && "mx-auto w-full max-w-screen-sm",
+          dockedRow === null && claimedPx !== null && !spanned && "mx-auto w-full",
           dockedRow === null &&
             claim.width === "wide" &&
             "mx-auto w-full max-w-screen-md lg:max-w-screen-lg xl:max-w-screen-xl 2xl:max-w-[1400px]",
         )}
+        style={dockedRow === null && claimedPx !== null && !spanned ? { maxWidth: claimedPx } : undefined}
       >
         {/* The row and the prerelease strip leave TOGETHER, and through `Collapse` — DESIGN.md §1's
             only sanctioned way an in-flow surface arrives or leaves, which is what makes "hide the
@@ -384,7 +446,18 @@ export function AppHeaderHost({ bridge, error, herd = "idle", lastSeenAt, childr
               `py-2` would now read identically and would hand a future taller-than-44px child its 8px
               back. That is a PROPOSAL, not a change — the number is left exactly where it was measured,
               one variable at a time. */}
-          <div data-slot="header-row" className="flex min-h-15 items-center gap-2 pl-4 pr-2 py-1">
+          {/* Spanned (the large-screen dashboard): 48px, the pane view's top strip, with 2px above and below the
+              44px tap boxes; `pl-[18px]` puts the 32px drawing in its 44px box (6px of air) on the grid's 24px edge.
+              `relative`: the views control is placed in this row (`DashboardViews`). */}
+          <div
+            data-slot="header-row"
+            // A route that owns the spanned row (the large-screen Settings) leads with a 44px control at 4px, so its 20px icon
+            // stands on the 16px ink edge of the list below it.
+            // Docked in a large screen's column the floor is 54px, not 60: the space bar's page band takes the other
+            // 6px, so the transcript under the header keeps its top and its height (wide-layout.tsx).
+            className={cn("flex items-center gap-2 pr-2", spanned ? cn("relative mx-auto min-h-12 w-full py-0.5", claim.override ? "pl-1" : "pl-[18px]") : cn(dockedRow !== null ? "min-h-13.5" : "min-h-15", "py-1 pl-4"))}
+            style={spanned && claimedPx !== null ? { maxWidth: claimedPx } : undefined}
+          >
             {!claim.override && (
               <>
                 {/* The mark is the shell's, not a slot — which is now literal rather than a promise: it
@@ -393,7 +466,7 @@ export function AppHeaderHost({ bridge, error, herd = "idle", lastSeenAt, childr
                     the route's own thing (space → dashboard, pane → dashboard, history → the pane)
                     without the callback's identity re-rendering anything. */}
                 {/* Docked on a large screen, the mark stands in the sidebar instead (HeaderDock). */}
-                {dockedRow === null && homeMark()}
+                {dockedRow === null && (spanned ? homeMark(undefined, NAV_MARK_PX) : homeMark())}
                 {/* THE IDENTITY, STACKED: the brand over the multiplexer this collie drives, both
                     beside the mark. It was ONE 18px line — "Collie on <mux>" — and on a phone that
                     line ran out of room inside the multiplexer's NAME, the one word here the reader
@@ -461,10 +534,14 @@ export function AppHeaderHost({ bridge, error, herd = "idle", lastSeenAt, childr
                 {/* Upstream 1.8.1: the identity stays MOUNTED across routes and only hides inside a
                     pane, so the multiplexer's logo is fetched once per page rather than once per
                     dashboard open. `hidden`, not a conditional. */}
+                {/* SPANNED (the large-screen 48px header) the block is CENTRED ON THE ROW, not hung from the mux line:
+                    the eyebrow is in flow, and the mux line is drawn only once a name has arrived, so one line
+                    ("Collie" alone) sits on the mark's middle and two lines sit there as a pair (11 + 2 + 20 = 33px
+                    in 44, 5px or more above and below). The 60px row keeps the hung eyebrow described above. */}
                 <div
                   data-slot="header-identity"
                   hidden={!claim.wordmark}
-                  className="shrink-0 whitespace-nowrap"
+                  className={cn("shrink-0 whitespace-nowrap", spanned && "flex flex-col justify-center gap-0.5")}
                 >
                     {/* FORK: `hideMux` in branding.json drops the whole "on <mux>" line, so the name is
                         the block's one flow child at the line's own size — an eyebrow with nothing under
@@ -473,10 +550,8 @@ export function AppHeaderHost({ bridge, error, herd = "idle", lastSeenAt, childr
                       <span className="block min-h-6 truncate text-base font-medium">{BRAND_WORD}</span>
                     ) : (
                     <>
-                    {/* Upstream 1.19's shape for the stock brand: a zero-height line drawn above the block's
-                        top edge, never truncated, so the wordmark stays whole at 390px. */}
-                    <SectionLabel className="flex h-0 items-end leading-none">
-                      {/* FORK: the machine's own name when branding.json gives one (src/lib/brand.ts). */}
+                    {/* Upstream 1.19's shape for the stock brand (1.30: centred when spanned). FORK: the machine's own name when branding.json gives one (src/lib/brand.ts). */}
+                    <SectionLabel className={spanned ? "block leading-none" : "flex h-0 items-end leading-none"}>
                       {BRAND_WORD}
                     </SectionLabel>
                     {/* The line the freed width is FOR — "on <mux>", the sentence the brand line
@@ -491,7 +566,8 @@ export function AppHeaderHost({ bridge, error, herd = "idle", lastSeenAt, childr
                         that makes two stacked runs one sentence rather than two loose labels, and it
                         is the only translated word here — the brand and the multiplexer's own name
                         are names, and names are not translated. */}
-                    <span className="block min-h-6 text-base">
+                    {/* In the spanned 48px row the line is 20px (`text-sm`), and absent until a name arrives. */}
+                    <span className={cn("block", spanned ? "text-sm leading-5" : "min-h-6 text-base")} hidden={spanned && mux === ""}>
                       {mux !== "" && (
                         <>
                           {t("nav.mux.onPrefix")}{" "}
@@ -513,6 +589,18 @@ export function AppHeaderHost({ bridge, error, herd = "idle", lastSeenAt, childr
                               className="mr-1 inline-block size-[1.15em] align-[-0.2em]"
                             />
                           )}
+                          {/* The mark is known to come (the config named it) and its bytes are still being
+                              read, a second request that ends after the first paint. This empty box has
+                              the image's exact size, gap and alignment, so when the picture lands the
+                              word beside it stays where it was (DESIGN.md §2). When the read fails, or
+                              the bridge named no mark, the box is not drawn: one shift, once. */}
+                          {muxLogo === "" && muxLogoHeld && (
+                            <span
+                              aria-hidden="true"
+                              data-slot="mux-logo-hold"
+                              className="mr-1 inline-block size-[1.15em] align-[-0.2em]"
+                            />
+                          )}
                           {mux}
                         </>
                       )}
@@ -527,7 +615,7 @@ export function AppHeaderHost({ bridge, error, herd = "idle", lastSeenAt, childr
                 <div
                   data-slot="header-center"
                   ref={setCenter}
-                  className="flex min-w-0 flex-1 items-center"
+                  className={cn("flex min-w-0 flex-1 items-center", !spanned && "relative")}
                 />
                 {/* gap-1, not gap-3: the icon buttons now carry their own 12px of padding to reach 44px,
                     so a 12px gap on top of that reads as a gulf. 4px keeps the apparent spacing between
@@ -576,7 +664,7 @@ interface RouteHeaderProps {
   /** Whether this route's header is as wide as its `max-w-screen-sm` content column (`column`), as
    *  the pane pair's growing 768-to-1400px one (`wide`), or edge to edge (`full`). See
    *  `HeaderClaim.width`. Defaults to `full`, which is the plainest of the three. */
-  width?: "column" | "wide" | "full";
+  width?: "column" | "wide" | "full" | number;
 
   /** Route-specific center content — the pane's `space › tab` breadcrumb. Rendered in a `flex-1
    *  min-w-0` region so a long breadcrumb truncates instead of pushing the pill off the row. Empty on
@@ -599,6 +687,12 @@ interface RouteHeaderProps {
   /** Take the header row off the screen entirely — the pane's zen mode, and nothing else today. See
    *  `HeaderClaim.hidden` for what survives (the element, its inset, its reserved rule) and why. */
   hidden?: boolean;
+
+  /** An agent is starting on this screen (the bridge has not read its first screen yet). The mark
+   *  turns at the loading pace with three beads in four in the info colour. See `HeaderClaim.starting`. */
+  starting?: boolean;
+  /** Span the window on the recess, 48px tall, the row at `width` (the large-screen dashboard). See `HeaderClaim.span`. */
+  span?: boolean;
 }
 
 /**
@@ -635,6 +729,8 @@ export function RouteHeader({
   rightTrail,
   override,
   hidden = false,
+  starting = false,
+  span = false,
 }: RouteHeaderProps) {
   const slots = useContext(HeaderSlotContext);
   // Loud, not lenient. A <RouteHeader/> outside the host means a route was mounted with no header
@@ -649,9 +745,9 @@ export function RouteHeader({
   // effect, not a passive one: it lands in the same commit the portal's children do, before the
   // browser paints, so there is no frame in which the row's shape and its contents disagree.
   useLayoutEffect(() => {
-    claim(owner, { wordmark, width, override: overridden, hidden });
+    claim(owner, { wordmark, width, override: overridden, hidden, starting, span });
     return () => release(owner);
-  }, [claim, release, owner, wordmark, width, overridden, hidden]);
+  }, [claim, release, owner, wordmark, width, overridden, hidden, starting, span]);
 
   // The mark's tap. No deps: `onHome` is a new closure on every render and the shell reads this
   // through a ref at click time, so keeping it current costs one assignment and re-renders nothing.
@@ -697,6 +793,7 @@ export function SettingsGear({ scope }: { scope?: Scope }) {
       type="button"
       onClick={() => nav.down(settingsPath(scope))}
       aria-label={t(offered ? "nav.settings.updateAvailable.aria" : "nav.settings.aria")}
+      {...shortcutTarget("settings")}
       // A real 44px box, NOT padding pulled back by a negative margin. The negative-margin trick
       // keeps icons visually tight but lets adjacent boxes overlap (two -m-3 buttons pull 24px
       // against a 12px gap, so a neighbour steals 12px of this one's hit area) and drags the last
@@ -704,7 +801,7 @@ export function SettingsGear({ scope }: { scope?: Scope }) {
       // breadcrumb absorbs — it already truncates by design.
       className="relative grid size-11 shrink-0 place-items-center text-muted-foreground transition-colors hover:text-foreground"
     >
-      <Settings className="size-5" />
+      <Icon name="settings" className="size-5" />
       {offered && (
         // 6px, in the corner of the icon and inside the 44px box: a fact about the app, not a control.
         <span

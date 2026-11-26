@@ -3,7 +3,6 @@
 // runs with the mark (MODE `test`); this file turns the gate off the way the production bundle has it.
 
 import { render, screen } from "@testing-library/react";
-import { Keyboard } from "lucide-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { __resetHarnessBar } from "@/lib/harness-bar-pref";
@@ -17,7 +16,7 @@ afterEach(() => {
 });
 
 const took = async () => true;
-const keys: GeneralAction = { id: "keys", icon: Keyboard, label: "Keys", onSelect: vi.fn() };
+const keys: GeneralAction = { id: "keys", icon: "keys-drawer", label: "Keys", onSelect: vi.fn() };
 
 describe("the belt without its pinned jobs mark (fork)", () => {
   it("draws no jobs mark when the pane has a job running", () => {

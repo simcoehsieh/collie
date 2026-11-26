@@ -11,9 +11,11 @@ import {
   StateEngine,
   terminalTitleIsStale,
   type EngineSnapshot,
-  type MuseSessionNameProbe,
+  type ArgvNameProbe,
 } from "./state-engine.ts";
 import { HerdrMux } from "./mux/herdr/adapter.ts";
+import { HerdrCoreMux } from "./mux/herdr-core/adapter.ts";
+import { FakeHcCore } from "./mux/herdr-core/fake-core.ts";
 import type { HerdrClient, PaneRead } from "./mux/herdr/client.ts";
 import { muxOk, muxUnreachable } from "./mux/types.ts";
 import type { MuxAdapter, MuxOutcome, MuxPane, MuxTab } from "./mux/types.ts";
@@ -215,6 +217,30 @@ describe("StateEngine — the screen's ask wins for blocked", () => {
     herdr.panes = [pane("w1:p1", "w1", "idle", "pi"), pane("w1:p2", "w1", "done", "pi"), pane("w1:p3", "w1", "blocked", "pi"), pane("w1:p4", "w1", "working", "pi")];
     await poll();
     expect(engine.current().agents.map((a) => a.status)).toEqual(["blocked", "blocked", "blocked", "working"]);
+  });
+
+  test("a pane blocked by an error is a question once its screen shows an ask: the error's mark goes (PR 787)", async () => {
+    const fake = new FakeHcCore();
+    const engine = new StateEngine(new HerdrCoreMux(fake, "/home/dev"), 1500);
+    const poll = () => engine["poll"]();
+    const asking = new Set<string>();
+    engine.liftScreenAsks((paneId) => asking.has(paneId));
+    const t1 = () => engine.current().agents.find((a) => a.paneId === "t1");
+    fake.reportState("t1", "error");
+    await poll();
+    expect(t1()).toMatchObject({ status: "blocked", blockedBy: "error" });
+    asking.add("t1");
+    await poll();
+    expect(t1()?.status).toBe("blocked");
+    expect(t1()?.blockedBy).toBeUndefined();
+    asking.delete("t1");
+    await poll();
+    expect(t1()).toMatchObject({ status: "blocked", blockedBy: "error" });
+    // The next status the agent reports replaces it.
+    fake.reportState("t1", "working");
+    await poll();
+    expect(t1()?.status).toBe("working");
+    expect(t1()?.blockedBy).toBeUndefined();
   });
 
   test("with no screen reader wired the mux status stands", async () => {
@@ -703,6 +729,234 @@ describe("StateEngine — session name enrichment", () => {
     return { herdr, engine, poll, agent };
   }
 
+  function makeTitledEngine(titles: Record<string, { person?: string; agent?: string }>) {
+    const herdr = new NameHerdr();
+    const engine = new StateEngine(asMux(herdr), 1500, { titles: (a) => titles[a.paneId] });
+    const poll = () => engine["poll"]();
+    const agent = (id: string) => engine.current().agents.find((a) => a.paneId === id)!;
+    return { herdr, poll, agent };
+  }
+
+  test("the journal's names win: the person's name is sessionName and the agent's title is agentTitle", async () => {
+    const { herdr, poll, agent } = makeTitledEngine({ "w1:p1": { person: "migrate lodge", agent: "Lodge migration" }, "w1:p2": { agent: "Colour prompt" } });
+    herdr.panes = [pane("w1:p1", "w1", "idle", "claude"), pane("w1:p2", "w1", "idle", "opencode")];
+    herdr.texts.set("w1:p1", named("screen-name"));
+    await poll();
+    expect(agent("w1:p1").sessionName).toBe("migrate lodge");
+    expect(agent("w1:p1").agentTitle).toBe("Lodge migration");
+    expect(agent("w1:p2").agentTitle).toBe("Colour prompt");
+    expect("sessionName" in agent("w1:p2")).toBe(false);
+    // A pane the journal named spends no screen read on a name.
+    expect(herdr.reads.some(([id]) => id === "w1:p1")).toBe(false);
+  });
+
+  test("the screen read stays the fallback while the journal names no person, and the agent's title still rides", async () => {
+    const { herdr, poll, agent } = makeTitledEngine({ "w1:p1": { agent: "Lodge migration" } });
+    herdr.panes = [pane("w1:p1", "w1", "idle", "claude")];
+    herdr.texts.set("w1:p1", named("screen-name"));
+    await poll();
+    expect(agent("w1:p1").sessionName).toBe("screen-name");
+    expect(agent("w1:p1").agentTitle).toBe("Lodge migration");
+  });
+
+  // The same engine on a multiplexer that hands out plain text, as the Herdr core does: every grid
+  // it reads carries `unstyled` and no colour escape. Only the flag and the text differ from the
+  // styled engine above.
+  function makeCoreEngine(titles: Record<string, { person?: string; agent?: string }>) {
+    const herdr = new NameHerdr();
+    const mux = asMux(herdr);
+    const readGrid = mux.readGrid.bind(mux);
+    mux.readGrid = async (id, req) => {
+      const res = await readGrid(id, req);
+      return res.ok ? { ok: true, value: { ...res.value, unstyled: true } } : res;
+    };
+    const engine = new StateEngine(mux, 1500, { titles: (a) => titles[a.paneId] });
+    const poll = () => engine["poll"]();
+    const agent = (id: string) => engine.current().agents.find((a) => a.paneId === id)!;
+    return { herdr, poll, agent };
+  }
+  const sessionRef = (value: string) => ({ source: "hook", agent: "claude", kind: "id", value });
+
+  test("core pane with no session ref: the name on the screen shows, as before pull request 849", async () => {
+    const { herdr, poll, agent } = makeCoreEngine({});
+    herdr.panes = [pane("w1:p1", "w1", "idle", "claude")];
+    herdr.texts.set("w1:p1", named("my-rename"));
+    await poll();
+    expect(agent("w1:p1").sessionName).toBe("my-rename");
+  });
+
+  test("core pane with no session ref and no title tracker: the name on the screen shows", async () => {
+    const herdr = new NameHerdr();
+    const mux = asMux(herdr);
+    const readGrid = mux.readGrid.bind(mux);
+    mux.readGrid = async (id, req) => {
+      const res = await readGrid(id, req);
+      return res.ok ? { ok: true, value: { ...res.value, unstyled: true } } : res;
+    };
+    const engine = new StateEngine(mux, 1500);
+    const p = pane("w1:p1", "w1", "idle", "claude");
+    p.agent_session = sessionRef("sess-1");
+    herdr.panes = [p];
+    herdr.texts.set("w1:p1", named("my-rename"));
+    await engine["poll"]();
+    // Nothing can answer from a journal here, so the screen stays the only source.
+    expect(engine.current().agents.find((a) => a.paneId === "w1:p1")!.sessionName).toBe("my-rename");
+  });
+
+  test("core pane with a session ref: the journal's name shows, not the screen's", async () => {
+    const { herdr, poll, agent } = makeCoreEngine({ "w1:p1": { person: "journal-name", agent: "Refactor cache layer" } });
+    const p = pane("w1:p1", "w1", "idle", "claude");
+    p.agent_session = sessionRef("sess-1");
+    herdr.panes = [p];
+    herdr.texts.set("w1:p1", named("screen-name"));
+    await poll();
+    expect(agent("w1:p1").sessionName).toBe("journal-name");
+    expect(agent("w1:p1").agentTitle).toBe("Refactor cache layer");
+  });
+
+  test("core pane with a session ref and a journal that holds no name: a mode badge on the screen shows no name", async () => {
+    const { herdr, poll, agent } = makeCoreEngine({ "w1:p1": { agent: "Refactor cache layer" } });
+    const p = pane("w1:p1", "w1", "idle", "claude");
+    p.agent_session = sessionRef("sess-1");
+    herdr.panes = [p];
+    herdr.texts.set("w1:p1", named("ultracode"));
+    await poll();
+    expect("sessionName" in agent("w1:p1")).toBe(false);
+    expect(agent("w1:p1").agentTitle).toBe("Refactor cache layer");
+  });
+
+  test("core pane with a session ref: a real /rename called ultracode in the journal still shows", async () => {
+    const { herdr, poll, agent } = makeCoreEngine({ "w1:p1": { person: "ultracode", agent: "Refactor cache layer" } });
+    const p = pane("w1:p1", "w1", "idle", "claude");
+    p.agent_session = sessionRef("sess-1");
+    herdr.panes = [p];
+    herdr.texts.set("w1:p1", named("ultracode"));
+    await poll();
+    expect(agent("w1:p1").sessionName).toBe("ultracode");
+  });
+
+  test("core pane that learns its session ref after a bridge restart: the screen name shows first, then goes, then the journal's name shows", async () => {
+    const titles: Record<string, { person?: string; agent?: string }> = {};
+    const { herdr, poll, agent } = makeCoreEngine(titles);
+    const p = pane("w1:p1", "w1", "idle", "claude");
+    p.revision = 5;
+    herdr.panes = [p];
+    herdr.texts.set("w1:p1", named("ultracode"));
+    await poll();
+    // Before the ref: the old behaviour, a badge may show as the name.
+    expect(agent("w1:p1").sessionName).toBe("ultracode");
+
+    // The ref arrives at the same revision. The cached screen name must not outlive it.
+    p.agent_session = sessionRef("sess-1");
+    titles["w1:p1"] = { agent: "Refactor cache layer" };
+    await poll();
+    expect("sessionName" in agent("w1:p1")).toBe(false);
+    expect(agent("w1:p1").agentTitle).toBe("Refactor cache layer");
+
+    // The journal later holds the person's name: it shows.
+    titles["w1:p1"] = { person: "real-name", agent: "Refactor cache layer" };
+    p.revision = 6;
+    await poll();
+    expect(agent("w1:p1").sessionName).toBe("real-name");
+  });
+
+  test("core pane: a journal name that is cleared does not bring back an earlier screen name", async () => {
+    const titles: Record<string, { person?: string; agent?: string }> = {};
+    const { herdr, poll, agent } = makeCoreEngine(titles);
+    const p = pane("w1:p1", "w1", "idle", "claude");
+    p.revision = 1;
+    herdr.panes = [p];
+    herdr.texts.set("w1:p1", named("stale-screen"));
+    await poll();
+    expect(agent("w1:p1").sessionName).toBe("stale-screen");
+
+    p.agent_session = sessionRef("sess-1");
+    titles["w1:p1"] = { person: "renamed" };
+    p.revision = 2;
+    await poll();
+    expect(agent("w1:p1").sessionName).toBe("renamed");
+
+    titles["w1:p1"] = {};
+    p.revision = 3;
+    await poll();
+    expect("sessionName" in agent("w1:p1")).toBe(false);
+  });
+
+  test("core pane that switches session ref at the same revision drops the earlier session's screen name", async () => {
+    const titles: Record<string, { person?: string; agent?: string }> = {};
+    const { herdr, poll, agent } = makeCoreEngine(titles);
+    const p = pane("w1:p1", "w1", "idle", "claude");
+    p.revision = 5;
+    herdr.panes = [p];
+    herdr.texts.set("w1:p1", named("old-name"));
+    await poll();
+    expect(agent("w1:p1").sessionName).toBe("old-name");
+
+    p.agent_session = sessionRef("sess-2");
+    await poll();
+    expect("sessionName" in agent("w1:p1")).toBe(false);
+  });
+
+  test("styled multiplexer with a session ref: a default-colour /rename on the screen still shows when the journal names no person", async () => {
+    const { herdr, poll, agent } = makeTitledEngine({ "w1:p1": { agent: "Lodge migration" } });
+    const p = pane("w1:p1", "w1", "idle", "claude");
+    p.agent_session = sessionRef("sess-1");
+    herdr.panes = [p];
+    herdr.texts.set("w1:p1", [`\u001b[0m──────── screen-name ─`, "❯ ", "────────────────"].join("\n"));
+    await poll();
+    expect(agent("w1:p1").sessionName).toBe("screen-name");
+  });
+
+  test("styled multiplexer: the screen name shows with no ref, with a ref and no person in the journal, and with no tracker at all", async () => {
+    // No ref and no journal.
+    const a = makeTitledEngine({});
+    a.herdr.panes = [pane("w1:p1", "w1", "idle", "claude")];
+    a.herdr.texts.set("w1:p1", named("screen-name"));
+    await a.poll();
+    expect(a.agent("w1:p1").sessionName).toBe("screen-name");
+
+    // A ref and a journal that holds only the agent's title: the screen read is not skipped.
+    const b = makeTitledEngine({ "w1:p1": { agent: "Lodge migration" } });
+    const pb = pane("w1:p1", "w1", "idle", "claude");
+    pb.agent_session = sessionRef("sess-1");
+    b.herdr.panes = [pb];
+    b.herdr.texts.set("w1:p1", named("screen-name"));
+    await b.poll();
+    expect(b.agent("w1:p1").sessionName).toBe("screen-name");
+    expect(b.agent("w1:p1").agentTitle).toBe("Lodge migration");
+
+    // No tracker wired at all.
+    const c = makeNameEngine();
+    const pc = pane("w1:p1", "w1", "idle", "claude");
+    pc.agent_session = sessionRef("sess-1");
+    c.herdr.panes = [pc];
+    c.herdr.texts.set("w1:p1", named("screen-name"));
+    await c.poll();
+    expect(c.agent("w1:p1").sessionName).toBe("screen-name");
+  });
+
+  test("styled multiplexer: the journal's name wins and a ref attached at the same revision changes nothing it shows", async () => {
+    const titles: Record<string, { person?: string; agent?: string }> = {};
+    const { herdr, poll, agent } = makeTitledEngine(titles);
+    const p = pane("w1:p1", "w1", "idle", "claude");
+    p.revision = 5;
+    herdr.panes = [p];
+    herdr.texts.set("w1:p1", named("screen-name"));
+    await poll();
+    expect(agent("w1:p1").sessionName).toBe("screen-name");
+
+    p.agent_session = sessionRef("sess-1");
+    titles["w1:p1"] = { person: "journal-name" };
+    await poll();
+    expect(agent("w1:p1").sessionName).toBe("journal-name");
+
+    // The journal later holds no person: the screen name is read again, as it was before.
+    titles["w1:p1"] = {};
+    p.revision = 6;
+    await poll();
+    expect(agent("w1:p1").sessionName).toBe("screen-name");
+  });
+
   test("threads a claude pane's /rename session name onto the view — claude-only", async () => {
     const { herdr, poll, agent } = makeNameEngine();
     herdr.panes = [pane("w1:p1", "w1", "idle", "claude"), pane("w1:p2", "w1", "idle", "codex")];
@@ -910,7 +1164,7 @@ describe("StateEngine — muse session names", () => {
   };
 
   function makeMuseEngine(
-    probe: MuseSessionNameProbe,
+    probe: ArgvNameProbe,
     panes: MuxPane[] = [musePane],
     foreground: () => MuxOutcome<readonly ForegroundProcess[]> = () =>
       muxOk([{ argv: ["muse", "resume", "some-uuid"] }]),
@@ -926,7 +1180,7 @@ describe("StateEngine — muse session names", () => {
       },
     };
     // SAFETY: see above — every member this poll can reach is present on `stub`.
-    const engine = new StateEngine(stub as MuxAdapter, 1500, { museSessionName: probe });
+    const engine = new StateEngine(stub as MuxAdapter, 1500, { argvNames: { muse: probe } });
     const poll = () => engine["poll"]();
     const agent = () => engine.current().agents[0]!;
     return { engine, poll, agent, processReads: () => processReads };
@@ -1383,12 +1637,13 @@ describe("terminalTitleIsStale", () => {
     return stub as MuxAdapter;
   }
 
-  test("the mark reaches the view, and the title itself goes on the wire untouched", async () => {
+  test("the mark reaches the view, and the title goes on the wire through the one normalizer", async () => {
     const stale = muxPane({ foregroundCommand: "bash", terminalTitle: "✳ waiting for soak time" });
     const engine = new StateEngine(muxOf([stale]), 1500);
     await engine["poll"]();
     const view = engine.current().shellPanes[0]!;
-    expect(view.terminalTitle).toBe("✳ waiting for soak time");
+    // The spinner glyph goes on every multiplexer now (session-title.ts); the stale check read the raw title.
+    expect(view.terminalTitle).toBe("waiting for soak time");
     expect(view.terminalTitleStale).toBe(true);
   });
 
@@ -1397,7 +1652,8 @@ describe("terminalTitleIsStale", () => {
     const engine = new StateEngine(muxOf([live]), 1500);
     await engine["poll"]();
     const view = engine.current().shellPanes[0]!;
-    expect(view.terminalTitle).toBe("✳ waiting for soak time");
+    // The spinner glyph goes on every multiplexer now (session-title.ts); the stale check read the raw title.
+    expect(view.terminalTitle).toBe("waiting for soak time");
     // Absent, exactly as every other optional field on the wire is when it has nothing to say.
     expect("terminalTitleStale" in view).toBe(false);
   });
@@ -1582,6 +1838,23 @@ describe("soleTabName and tabPosition", () => {
     expect(byId.get("p2")?.tabPosition).toBe(0);
     expect(byId.get("p3")?.tabPosition).toBe(1);
     expect(byId.get("p1")?.tabPosition).toBe(0);
+  });
+});
+
+// Whether the space's label is a name of its own rides only when it differs from the default
+// (`workspaceLabel !== workspaceId`), so a pane whose adapter agrees with the default is byte-identical (M98).
+describe("workspaceNamed", () => {
+  test("the adapter's word rides only when it differs from the default", async () => {
+    const { herdr, engine, poll } = makeEngine();
+    herdr.workspaces = [{ ...ws("w1", 1), label: "api" }, ws("w2", 2), { ...ws("w3", 3), label: "" }];
+    herdr.panes = [pane("p1", "w1", "idle", "claude"), pane("p2", "w2", "idle", "claude"), pane("p3", "w3", "idle", "claude")];
+    await poll();
+    const byId = new Map(engine.current().agents.map((a) => [a.paneId, a]));
+    // A label of its own, and an id for a label: the adapter agrees with the default, so nothing rides.
+    expect(Object.hasOwn(byId.get("p1") ?? {}, "workspaceNamed")).toBe(false);
+    expect(Object.hasOwn(byId.get("p2") ?? {}, "workspaceNamed")).toBe(false);
+    // An empty label is not an id, yet no name either: the adapter's `false` rides.
+    expect(byId.get("p3")?.workspaceNamed).toBe(false);
   });
 });
 

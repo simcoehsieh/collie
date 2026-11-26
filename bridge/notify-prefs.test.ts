@@ -32,7 +32,7 @@ afterAll(async () => {
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })));
 });
 
-const defaults = { blocked: true, done: false, individual: true, updates: true, cache: false, panes: [], machines: true };
+const defaults = { blocked: true, done: false, individual: true, updates: true, cache: false, panes: [], machines: true, decisions: true };
 
 describe("coerceNotifyPrefs", () => {
   test("fills missing / non-boolean keys from defaults", () => {
@@ -50,7 +50,9 @@ describe("coerceNotifyPrefs", () => {
     expect(coerceNotifyPrefs({ cache: true })).toEqual({ ...defaults, cache: true });
     // `machines` is the fifth, and defaults ON: a rule set per machine is the opt-in (ADR 0084).
     expect(coerceNotifyPrefs({ machines: false })).toEqual({ ...defaults, machines: false });
-    expect(coerceNotifyPrefs({ blocked: "yes", done: 1, updates: 0, cache: "on", machines: 0 })).toEqual(defaults);
+    // `decisions` is the sixth, and defaults ON: the poster's `now` is the opt-in, and the hill caps it.
+    expect(coerceNotifyPrefs({ decisions: false })).toEqual({ ...defaults, decisions: false });
+    expect(coerceNotifyPrefs({ blocked: "yes", done: 1, updates: 0, cache: "on", machines: 0, decisions: "no" })).toEqual(defaults);
     expect(coerceNotifyPrefs({ blocked: "yes", done: 1, updates: 0 })).toEqual(defaults);
   });
 
@@ -227,7 +229,7 @@ describe("NotifyPrefsStore", () => {
     const cfg = await tempCfg();
     const store = new NotifyPrefsStore(cfg);
     const updated = await store.set({ done: true, updates: false, cache: true, machines: false });
-    expect(updated).toEqual({ blocked: true, done: true, individual: true, updates: false, cache: true, panes: [], machines: false });
+    expect(updated).toEqual({ blocked: true, done: true, individual: true, updates: false, cache: true, panes: [], machines: false, decisions: true });
 
     // Round-trips through disk: a fresh store reloads the same values (survives a restart).
     const reloaded = new NotifyPrefsStore(cfg);
@@ -240,6 +242,7 @@ describe("NotifyPrefsStore", () => {
       cache: true,
       panes: [],
       machines: false,
+      decisions: true,
     });
   });
 
@@ -288,7 +291,7 @@ describe("NotifyPrefsStore", () => {
     await writeFile(join(cfg.stateDir, "notify-prefs.json"), JSON.stringify({ blocked: false }));
     const store = new NotifyPrefsStore(cfg);
     await store.load();
-    expect(store.current()).toEqual({ blocked: false, done: false, individual: true, updates: true, cache: false, panes: [], machines: true });
+    expect(store.current()).toEqual({ blocked: false, done: false, individual: true, updates: true, cache: false, panes: [], machines: true, decisions: true });
   });
 
   test("load tolerates a missing file (keeps defaults)", async () => {

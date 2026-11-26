@@ -102,6 +102,8 @@ export interface NotifData {
   target?: string;
   /** The crew member a `target: "machine"` alert is about, as `/api/machines` names it. Not `host`. */
   machine?: string;
+  /** The Decision a `target: "hill"` push is about (bridge/hill/push.ts): the tap opens its card. */
+  decision?: string;
 }
 
 export type PushDecision =
@@ -131,6 +133,8 @@ export type PushDecision =
       approve?: ApproveSpec;
       /** The crew member a machine alert is about; undefined for every other push. */
       machine?: string;
+      /** The Decision a Hill push is about; undefined for every other push. */
+      decision?: string;
       renotify: boolean;
       /** FORK: the app icon's badge after this push; absent = leave it. */
       badge?: number;
@@ -138,6 +142,41 @@ export type PushDecision =
        *  only when a burst's clear reaches a device that must show something (see `decidePush`). */
       close?: string[];
     };
+
+/** The options of a shown push. `renotify` is not in this TS lib's NotificationOptions yet, though
+ *  browsers that support it honour it (it needs a tag). */
+// `renotify` and `actions` aren't in this TS lib's NotificationOptions yet, though both are honoured by
+// browsers that support them (renotify needs a tag; actions are shown on long-press where the platform
+// has no room for buttons). FORK: `actions` are the Yes/No buttons (bridge/prompt-peek.ts).
+export type PushOptions = NotificationOptions & { renotify?: boolean; actions?: { action: string; title: string }[] };
+
+/**
+ * The options `showNotification` gets for a push to show. The icon is the page's square copy of the pane's
+ * project picture when one was found (lib/project-picture-push.ts), else Collie's mark. The badge is always
+ * Collie's, and no push sets `image`: Android draws it full width, far larger than a picture needs.
+ */
+export function pushOptions(decision: Extract<PushDecision, { kind: "show" }>, art: { icon: string; badge: string }, picture: string | null): PushOptions {
+  const options: PushOptions = {
+    body: decision.body,
+    data: {
+      paneId: decision.paneId,
+      session: decision.session,
+      host: decision.host,
+      target: decision.target,
+      machine: decision.machine,
+      decision: decision.decision,
+      // FORK: what the Yes/No buttons send, and whose pane (sw.ts `answerFromNotification`).
+      agent: decision.agent,
+      approve: decision.approve,
+    } satisfies NotifData,
+    icon: picture ?? art.icon,
+    badge: art.badge,
+    tag: decision.tag,
+    renotify: decision.renotify,
+  };
+  if (decision.actions) options.actions = decision.actions;
+  return options;
+}
 
 /**
  * Separates a notification slot's base from the host that owns it — the frontend half of
@@ -150,6 +189,9 @@ export type PushDecision =
  * the base the discriminator — `@` ⇒ a peer's slot, `:` ⇒ a name on this machine.
  */
 export const HOST_TAG_SEP = "@";
+
+/** A Decision id as the bridge mints it (`HILL_ID_RE` in lib/hill/wire.ts, restated so the worker stays small). */
+const HILL_DECISION_ID = /^dc_[a-z0-9]{12}$/;
 
 /**
  * Qualify a notification slot with the host that owns it. `host === undefined` (solo, or the lead's
@@ -248,6 +290,7 @@ export function decidePush(
   const host = payload.data?.host;
   const target = payload.data?.target;
   const machine = payload.data?.machine;
+  const decision = payload.data?.decision;
   // ONE derivation, both directions. A retraction that computed a different tag than its render did
   // would leave a dead notification on the lock screen forever, with nothing left that will ever
   // close it — so `clear` and `show` resolve the slot on this single line, before they diverge.
@@ -292,6 +335,7 @@ export function decidePush(
     host,
     target,
     machine,
+    decision,
     // A notification raised only because the platform demands one must not also buzz: the operator
     // is looking at the app that already shows it.
     // A machine alert is shown BECAUSE nothing on screen stands in for it, so it keeps its buzz.
@@ -354,8 +398,8 @@ export function honouredActions(
 }
 
 /**
- * The URL a notification tap opens — `/settings/updates` for an update alert, otherwise the agent's
- * pane scoped to the machine and session it actually lives on.
+ * The URL a notification tap opens — `/settings/updates` for an update alert, the Hill at its card for
+ * a `now` Decision, otherwise the agent's pane scoped to the machine and session it actually lives on.
  *
  * The WIRE spelling stays `"settings"` (bridge/push.ts) while the destination moves, and that is
  * deliberate: an old cached service worker holds its own copy of this function, sends the tap to
@@ -380,6 +424,9 @@ export function notificationPath(data: NotifData = {}): string {
   // names where a pane lives, and a machine alert has no pane. A push without a machine has nowhere
   // better to go than Machines itself. The paths are nav.ts's own (kept in machine-paths.ts for the worker), unscoped: the page is the lead's.
   if (data.target === "machine") return data.machine ? machinePath(data.machine) : machinesPath();
+  // A `now` Decision (bridge/hill/push.ts) opens the Hill at its card, named by the hash the route scrolls
+  // to (routes/hill.tsx). The Hill is the lead's, so unscoped. An id of any other shape opens the Hill.
+  if (data.target === "hill") return data.decision !== undefined && HILL_DECISION_ID.test(data.decision) ? `/hill#${data.decision}` : "/hill";
   const base = data.paneId && data.paneId !== "test" ? `/pane/${encodeURIComponent(data.paneId)}` : "/";
   return `${base}${scopeSearch({ host: data.host, session: data.session })}`;
 }

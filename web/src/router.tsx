@@ -1,7 +1,8 @@
-import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
-import { createBrowserRouter, replace } from "react-router";
+import { createBrowserRouter, replace, type RouteObject } from "react-router";
 
 import { basePath } from "@/lib/base-path";
+import { lazyScreen } from "@/lib/lazy-route";
+import { lazyLoadsOf, schedulePreload } from "@/lib/route-preload";
 import { pairLandingPath } from "@/lib/nav";
 import { listenForInAppOpen, markBooted, openPendingTarget, probeStandalone, seedColdEntry, type OpenGate } from "@/lib/nav-entry";
 import { isReloadInFlight } from "@/lib/pwa";
@@ -11,12 +12,12 @@ import { BootSplash, RootError, RootLayout } from "@/routes/root";
 import { HomeRoute } from "@/routes/home";
 import { SlotRoute } from "@/routes/slot";
 import { SpaceRoute } from "@/routes/space";
-import { NewRoute } from "@/routes/new";
-import { NewAddRoute } from "@/routes/new-add";
+import { TrickSessionRoute } from "@/routes/trick-session";
 import { DetailRoute } from "@/routes/detail";
 import { OverviewRoute } from "@/routes/overview";
-import { CrewSkeleton, HistorySkeleton, SettingsSkeleton } from "@/components/route-skeleton";
 import { lastPanePath } from "@/lib/last-pane";
+import { OldSettingsRedirect } from "@/routes/settings-redirect";
+import { PairApproveRoute } from "@/routes/pair-approve";
 import {
   devicesLoader,
   historyLoader,
@@ -43,106 +44,10 @@ try {
   // sessionStorage access can throw in locked-down / private contexts — ignore.
 }
 
-// FORK: the routes that are not the dashboard or a pane load on demand. The app shell used to be
-// one 880 KB chunk that carried Settings, the crew census, the updater (with its four-step progress
-// card and its log viewer) and the transcript reader onto the cold-start path of an installed PWA —
-// screens a session opens once a week, paid for on every launch. Root, home and the pane stay
-// eager: they are what a launch is FOR, and a tap on a pane row must never wait on a chunk.
-//
-// The fallback was a route-sized nothing, and the reason it was not a spinner still holds: a chunk
-// arrives in well under a second on the second launch (the service worker precaches it), and a
-// spinner that flashes for 80ms reads as a glitch.
-//
-// FORK: a blank is not the best answer to that, only the cheapest — it costs the operator the
-// header they just tapped into and gives back a white field. The page's SHAPE is known here (these
-// are four fixed screens, not arbitrary content), so the fallback draws it: the app shell's header
-// stays mounted above the outlet either way, and the body arrives as the screen's own boxes, drawn
-// grey. The 80ms argument is honoured by CSS rather than by dropping the idea — `SkeletonScreen`
-// holds the whole thing at opacity 0 for 120ms through one `animation-delay`, so a precached chunk
-// still paints nothing at all on its way in and only a genuinely slow one is ever seen. A timer in
-// state would have re-rendered the tree to achieve the same thing.
-function lazyRoute(
-  load: () => Promise<{ default: ComponentType }>,
-  fallback: ReactNode,
-): ReactNode {
-  const Route = lazy(load);
-  return (
-    <Suspense fallback={<div className="min-h-0 flex-1 overflow-hidden">{fallback}</div>}>
-      <Route />
-    </Suspense>
-  );
-}
-const settingsRoute = lazyRoute(
-  () => import("@/routes/settings").then((m) => ({ default: m.SettingsRoute })),
-  <SettingsSkeleton />,
-);
-// FORK: upstream's four Settings sections (7527b53e) are one module, so one chunk; each borrows the
-// Settings skeleton, which is the same column of cards they draw.
-function settingsSection(
-  pick: (m: typeof import("@/routes/settings-sections")) => ComponentType,
-): ReactNode {
-  return lazyRoute(() => import("@/routes/settings-sections").then((m) => ({ default: pick(m) })), <SettingsSkeleton />);
-}
-const settingsAppearanceRoute = settingsSection((m) => m.SettingsAppearanceRoute);
-const settingsHarnessesRoute = settingsSection((m) => m.SettingsHarnessesRoute);
-const settingsDeviceRoute = settingsSection((m) => m.SettingsDeviceRoute);
-const settingsVoiceRoute = settingsSection((m) => m.SettingsVoiceRoute);
-const settingsVoiceHostRoute = settingsSection((m) => m.SettingsVoiceHostRoute);
-const settingsVoiceModelRoute = settingsSection((m) => m.SettingsVoiceModelRoute);
-const settingsAlertsRoute = settingsSection((m) => m.SettingsAlertsRoute);
-const settingsExperimentsRoute = settingsSection((m) => m.SettingsExperimentsRoute);
-const settingsSystemRoute = settingsSection((m) => m.SettingsSystemRoute);
-const settingsInstallCountRoute = settingsSection((m) => m.SettingsInstallCountRoute);
-// Updates is Settings' own shape one level down — a column of cards — so it borrows that skeleton
-// rather than growing a sixth one for a screen nobody waits on twice.
-const updatesRoute = lazyRoute(
-  () => import("@/routes/updates").then((m) => ({ default: m.UpdatesRoute })),
-  <SettingsSkeleton />,
-);
-const crewRoute = lazyRoute(
-  () => import("@/routes/crew").then((m) => ({ default: m.CrewRoute })),
-  <CrewSkeleton />,
-);
-// FORK: upstream's Machines pages (1.17.0), on demand like Crew beside them: a crew-census screen
-// a session opens rarely, so it borrows the Crew skeleton.
-const machinesRoute = lazyRoute(
-  () => import("@/routes/machines").then((m) => ({ default: m.MachinesRoute })),
-  <CrewSkeleton />,
-);
-const machineRoute = lazyRoute(
-  () => import("@/routes/machine").then((m) => ({ default: () => <m.MachineRoute /> })),
-  <CrewSkeleton />,
-);
-// FORK: the artifacts library and one artifact (bridge/artifacts.ts). History's skeleton, because
-// both are a list of things to read under a takeover header.
-const artifactsRoute = lazyRoute(
-  () => import("@/routes/artifacts").then((m) => ({ default: m.ArtifactsRoute })),
-  <HistorySkeleton />,
-);
-const artifactRoute = lazyRoute(
-  () => import("@/routes/artifact").then((m) => ({ default: m.ArtifactRoute })),
-  <HistorySkeleton />,
-);
-// FORK: upstream's durable conversation list and one conversation (1.23, M53 spec 11), on demand like
-// History: a list of things to read under a takeover header, so they borrow its skeleton.
-const conversationsRoute = lazyRoute(
-  () => import("@/routes/conversations").then((m) => ({ default: m.ConversationsRoute })),
-  <HistorySkeleton />,
-);
-const conversationRoute = lazyRoute(
-  () => import("@/routes/conversations").then((m) => ({ default: m.ConversationRoute })),
-  <HistorySkeleton />,
-);
-const historyRoute = lazyRoute(
-  () => import("@/routes/history").then((m) => ({ default: m.HistoryRoute })),
-  <HistorySkeleton />,
-);
-// FORK: upstream's Changes view (ADR 0065), on demand like History beside it: a list of things
-// to read under a takeover header, so it borrows History's skeleton too.
-const changesRoute = lazyRoute(
-  () => import("@/routes/changes").then((m) => ({ default: m.ChangesRoute })),
-  <HistorySkeleton />,
-);
+// FORK (1.30.1 merge): the fork's own lazy elements for Settings, Updates, Crew, Machines, History,
+// Changes and the conversations are gone: upstream 1.30 loads each of those screens through the
+// router's `lazy` (lazyScreen, ADR 0169), which does the same job. The fork's artifact library and
+// one artifact (bridge/artifacts.ts) load the same way.
 
 // A cold deep link gets its parents put behind it BEFORE the router reads the entry it boots on, so
 // the phone's first edge swipe goes up one level instead of doing nothing (ADR 0067, lib/nav-entry).
@@ -161,9 +66,9 @@ function safeSessionStorage(): Storage | undefined {
   }
 }
 
-// Created once at module scope so the idle-lock in App can unmount/remount RouterProvider without
-// losing the current location (the router instance retains it; loaders re-run fresh on remount).
-export const router = createBrowserRouter([
+// The route table. A screen a first paint does not need loads on demand through `lazyScreen` (ADR 0169):
+// one line per route, the loader stays here. `startRoutePreload` below fetches them all once the app is idle.
+export const routes: RouteObject[] = [
   {
     id: ROOT_ROUTE_ID,
     path: "/",
@@ -181,8 +86,8 @@ export const router = createBrowserRouter([
       // FORK: every agent's last lines on one screen. Eager, like the dashboard: for a herd of
       // long-lived panes it is a first screen, not a once-a-week one.
       { path: "overview", element: <OverviewRoute /> },
-      { path: "artifacts", element: artifactsRoute },
-      { path: "artifacts/:id", element: artifactRoute },
+      { path: "artifacts", lazy: lazyScreen(() => import("@/routes/artifacts"), (m) => m.ArtifactsRoute) },
+      { path: "artifacts/:id", lazy: lazyScreen(() => import("@/routes/artifact"), (m) => m.ArtifactRoute) },
       // FORK: the pane this device opened last (lib/last-pane.ts) — the target an iOS Shortcut or
       // the share sheet can name without knowing a pane id. `replace`, so Back does not return to
       // a redirect. Nothing remembered falls back to the dashboard.
@@ -190,58 +95,102 @@ export const router = createBrowserRouter([
         path: "pane/last",
         loader: ({ request }) => replace(lastPanePath(new URL(request.url).search) ?? "/"),
       },
+      // A trick's own session (M94 slice 03). No loader: it reads the root snapshot (the Tricks Space) and
+      // the tricks store, which the root loader keeps at the snapshot's `tricksRev`.
+      { path: "trick/:paneId", element: <TrickSessionRoute /> },
       // The New page (M48), a page since 1.19.0 and a bottom sheet before. No loader: it reads the root
       // snapshot (for a pane's folder and branch) and asks the chosen machine's bridge for its own lists.
       // Where it was opened from rides in the query (`?machine=`, `?pane=`, `?s=`), so a reload keeps it.
-      { path: "new", element: <NewRoute /> },
+      // The hill (M96): the Decisions agents posted, one level below the Dashboard. No loader: its
+      // lists live in lib/hill/store.ts, kept current by the root loader.
+      { path: "hill", lazy: lazyScreen(() => import("@/routes/hill"), (m) => m.HillRoute) },
+      // One card of Collie's own about a trick (M96 spec 14), with the Hill on or off. No loader: the card
+      // lives in lib/hill/store.ts, kept current by the root loader.
+      { path: "trick-card/:decisionId", lazy: lazyScreen(() => import("@/routes/trick-card"), (m) => m.TrickCardRoute) },
+      // A paired browser answers another device's pairing request here (ADR 0139). Reached only from the
+      // QR the new device shows (`?r=<public id>`); nothing in the app links to it. No loader: the page
+      // reads the request itself, and a browser that is not paired is told so without a read.
+      { path: "pair/approve", element: <PairApproveRoute /> },
+      { path: "new", lazy: lazyScreen(() => import("@/routes/new"), (m) => m.NewRoute) },
       // "Add your own" (ADR 0094): a page below New, for a launcher this phone adds on one machine.
-      { path: "new/add", element: <NewAddRoute /> },
-      // Settings is an INDEX of four sections (routes/settings.tsx). Its only loader is the pairing
-      // forward: the QR `collie pair` prints still names `/settings?pair=<code>`, and the form now
-      // lives on System. `replace`, as for `/pack` below, so Back does not land on the index and
-      // bounce forward again. No `pair`, no redirect, and the registry stays on System's loader.
+      { path: "new/add", lazy: lazyScreen(() => import("@/routes/new-add"), (m) => m.NewAddRoute) },
+      // SETTINGS, one layout route around every address below it (components/settings-shell.tsx). On a phone, a tablet
+      // and with Large-screen layout Off it draws only its outlet; on the large screen it draws the header, the section
+      // list and the chosen section beside it (ADR 0158, addendum 2026-11-21). The addresses are what they were.
       {
         path: "settings",
-        loader: ({ request }) => {
-          const target = pairLandingPath(new URL(request.url).search);
-          return target === null ? null : replace(target);
-        },
-        element: settingsRoute,
+        lazy: lazyScreen(() => import("@/components/settings-shell"), (m) => m.SettingsLayout),
+        children: [
+          // Settings is an INDEX of eleven pages (routes/settings.tsx). Its only loader is the pairing
+          // forward: the QR `collie pair` prints still names `/settings?pair=<code>`, and the form now
+          // lives on Devices and machines. `replace`, as for `/pack` below, so Back does not land on the index and
+          // bounce forward again. No `pair`, no redirect, and the registry stays on Devices and machines' loader.
+          {
+            index: true,
+            loader: ({ request }) => {
+              const target = pairLandingPath(new URL(request.url).search);
+              return target === null ? null : replace(target);
+            },
+            lazy: lazyScreen(() => import("@/routes/settings"), (m) => m.SettingsRoute),
+          },
+          // The eleven pages (ADR 0170), in the index's order. Each draws the registry's page (lib/settings/pages.ts).
+          { path: "look", lazy: lazyScreen(() => import("@/routes/settings-sections"), (m) => m.SettingsLookRoute) },
+          // One level below Look and feel, like Voice's two pages: which character the header draws.
+          { path: "look/character", lazy: lazyScreen(() => import("@/routes/settings-sections"), (m) => m.SettingsCharacterRoute) },
+          { path: "chat", lazy: lazyScreen(() => import("@/routes/settings-sections"), (m) => m.SettingsChatRoute) },
+          { path: "keys", lazy: lazyScreen(() => import("@/routes/settings-sections"), (m) => m.SettingsKeysRoute) },
+          // Notifications carries the machines census for its Machine load group, and one machine's alerts sit below it.
+          { path: "notifications", loader: machinesLoader, lazy: lazyScreen(() => import("@/routes/settings-sections"), (m) => m.SettingsNotificationsRoute) },
+          { path: "notifications/load/:machine", loader: machinesLoader, lazy: lazyScreen(() => import("@/routes/settings-sections"), (m) => m.SettingsMachineLoadRoute) },
+          { path: "voice", lazy: lazyScreen(() => import("@/routes/settings-sections"), (m) => m.SettingsVoiceRoute) },
+          // Two pages below Voice: the host's option for every device, and the Whistle model's copies.
+          { path: "voice/host", lazy: lazyScreen(() => import("@/routes/settings-sections"), (m) => m.SettingsVoiceHostRoute) },
+          { path: "voice/model", lazy: lazyScreen(() => import("@/routes/settings-sections"), (m) => m.SettingsVoiceModelRoute) },
+          { path: "dashboard", lazy: lazyScreen(() => import("@/routes/settings-sections"), (m) => m.SettingsDashboardRoute) },
+          // Profiles (M101): a second login for an agent. The list, the Add form and one profile's page. The row in
+          // the index is offered only while GET /api/accounts answers 200; the pages are routable always and
+          // say so when the machine offers none.
+          { path: "accounts", lazy: lazyScreen(() => import("@/routes/settings-accounts"), (m) => m.SettingsAccountsRoute) },
+          { path: "accounts/add", lazy: lazyScreen(() => import("@/routes/settings-accounts"), (m) => m.SettingsAccountAddRoute) },
+          { path: "accounts/:id", lazy: lazyScreen(() => import("@/routes/settings-accounts"), (m) => m.SettingsAccountRoute) },
+          { path: "accounts/:id/login", lazy: lazyScreen(() => import("@/routes/settings-change-login"), (m) => m.SettingsChangeLoginRoute) },
+          // Tricks and the Hill: both switches, and the list while tricks are on.
+          { path: "tricks", lazy: lazyScreen(() => import("@/routes/settings-sections"), (m) => m.SettingsTricksRoute) },
+          // One trick's details (2026-11-21, a bottom sheet before): `<host>:<id>`, or an official entry's bare id
+          // (lib/nav.ts `trickDetailPath`). No loader: it reads the tricks store and the official list, as the list does.
+          { path: "tricks/:key", lazy: lazyScreen(() => import("@/routes/settings-trick"), (m) => m.SettingsTrickRoute) },
+          // Devices and machines carries the paired-device registry, so a revoke or a pair is the app's standard
+          // mutation shape (api call, then revalidate), with no second data path.
+          { path: "devices", loader: devicesLoader, lazy: lazyScreen(() => import("@/routes/settings-sections"), (m) => m.SettingsDevicesRoute) },
+          { path: "privacy", lazy: lazyScreen(() => import("@/routes/settings-sections"), (m) => m.SettingsPrivacyRoute) },
+          // One level below Privacy and data: the install count's switch and its explanation.
+          { path: "privacy/install-count", lazy: lazyScreen(() => import("@/routes/settings-sections"), (m) => m.SettingsInstallCountRoute) },
+          // Updates and about. No loader of its own: everything on it is either the snapshot (root loader) or the
+          // card's own read of /api/update/check, and it is ON the poll loop, so a run in progress shows without a reload.
+          { path: "updates", lazy: lazyScreen(() => import("@/routes/updates"), (m) => m.UpdatesRoute) },
+          // THE OLD ADDRESSES (before 2026-11-21): each opens the page that holds most of what it held, the query and
+          // the fragment carried (routes/settings-sections.tsx `OldSettingsRedirect`). An element, not a loader,
+          // because a loader's request has no fragment, and `#changes` decides the page.
+          { path: "appearance", element: <OldSettingsRedirect from="appearance" /> },
+          { path: "appearance/character", element: <OldSettingsRedirect from="appearance" below="character" /> },
+          { path: "harnesses", element: <OldSettingsRedirect from="harnesses" /> },
+          { path: "device", element: <OldSettingsRedirect from="device" /> },
+          { path: "alerts", element: <OldSettingsRedirect from="alerts" /> },
+          { path: "experiments", element: <OldSettingsRedirect from="experiments" /> },
+          { path: "system", element: <OldSettingsRedirect from="system" /> },
+          { path: "system/install-count", element: <OldSettingsRedirect from="system" below="install-count" /> },
+        ],
       },
-      { path: "settings/appearance", element: settingsAppearanceRoute },
-      { path: "settings/harnesses", element: settingsHarnessesRoute },
-      { path: "settings/device", element: settingsDeviceRoute },
-      { path: "settings/voice", element: settingsVoiceRoute },
-      // Two pages below Voice: the host's option for every device, and the Whistle model's copies.
-      { path: "settings/voice/host", element: settingsVoiceHostRoute },
-      { path: "settings/voice/model", element: settingsVoiceModelRoute },
-      { path: "settings/alerts", element: settingsAlertsRoute },
-      // The fifth section. It is routable whether or not the index offers a row for it — a page
-      // reachable only by URL is the ordinary case for a section that comes and goes, and it is
-      // what an operator who bookmarked it gets after the last experiment graduates: an empty page
-      // rather than a 404.
-      { path: "settings/experiments", element: settingsExperimentsRoute },
-      // The System section carries the paired-device registry, so it gets the loader Settings used
-      // to hold — a revoke or a pair is then the app's standard mutation shape (api call →
-      // revalidate), with no second data path.
-      { path: "settings/system", loader: devicesLoader, element: settingsSystemRoute },
-      // One level below System, like Voice's two pages: the install count's switch and its explanation.
-      { path: "settings/system/install-count", element: settingsInstallCountRoute },
-      // The Updates page, a sibling of settings and crew. No loader of its own: everything on it is
-      // either the snapshot (root loader) or the card's own read of /api/update/check. It is
-      // deliberately ON the poll loop for `crew`'s stated reason — a run in progress and a member
-      // going quiet are exactly what this page exists to show without a reload.
-      { path: "settings/updates", element: updatesRoute },
       // The crew census, likewise on its own loader — and deliberately ON the poll loop: the payload
       // is one small object per machine, and the whole point of the page is that a member going
       // quiet shows up here without the operator reloading. (History opts out; this one wants in.)
-      { path: "crew", loader: crewLoader, element: crewRoute },
+      { path: "crew", loader: crewLoader, lazy: lazyScreen(() => import("@/routes/crew"), (m) => m.CrewRoute) },
       // The machines list and one machine's page. Both read the census through the same loader and
       // both stay ON the poll loop: a value moving and an alert firing should show without a reload.
       // The detail page's history is its own timed read (hooks/use-machine-history.ts), because every
       // active loader is refetched on each tick and 1440 points a tick would be pure waste.
-      { path: "machines", loader: machinesListLoader, element: machinesRoute },
-      { path: "machines/:id", loader: machinesLoader, element: machineRoute },
+      { path: "machines", loader: machinesListLoader, lazy: lazyScreen(() => import("@/routes/machines"), (m) => m.MachinesRoute) },
+      { path: "machines/:id", loader: machinesLoader, lazy: lazyScreen(() => import("@/routes/machine"), (m) => m.MachineRoute) },
       // The path was `crew` until 1.7.0 (M24 renamed the word a person reads). The service worker
       // caches the app shell, so a client sitting on /crew when the new bundle arrives, a bookmark
       // and an installed PWA's start URL all still ask for the old spelling. `replace` rather than
@@ -269,7 +218,7 @@ export const router = createBrowserRouter([
       {
         path: "pane/:paneId/history",
         loader: historyLoader,
-        element: historyRoute,
+        lazy: lazyScreen(() => import("@/routes/history"), (m) => m.HistoryRoute),
         // Opt OUT of the poll loop. revalidate() re-runs every active loader, and a transcript can be
         // hundreds of turns — re-pulling it every 1.5s would be pure waste, and it would fight the
         // view's own "load older" paging by resetting the page under it. History is fetched on
@@ -279,8 +228,8 @@ export const router = createBrowserRouter([
       // A durable program's own history (M53 spec 11): its list of conversations, and one of them read
       // only. Neither has a loader. Each reads on open and on its Load more tap, so the poll loop's
       // revalidate() fetches nothing for them; `shouldRevalidate` states the same opt-out as History's.
-      { path: "conversations", element: conversationsRoute, shouldRevalidate: () => false },
-      { path: "conversations/:id", element: conversationRoute, shouldRevalidate: () => false },
+      { path: "conversations", lazy: lazyScreen(() => import("@/routes/conversations"), (m) => m.ConversationsRoute), shouldRevalidate: () => false },
+      { path: "conversations/:id", lazy: lazyScreen(() => import("@/routes/conversations"), (m) => m.ConversationRoute), shouldRevalidate: () => false },
       {
         // The Changes view (ADR 0065). No loader: the view reads the list and an open file's diff
         // itself, on open, on its own 5 s beat while visible and on its refresh button, so the poll
@@ -290,7 +239,7 @@ export const router = createBrowserRouter([
         // and the same mounted component: the list keeps its state under the commit. A folder or a
         // file of the folder tree (`changes/files`, ADR 0083) is matched here too, the same screen.
         path: "pane/:paneId/changes/*",
-        element: changesRoute,
+        lazy: lazyScreen(() => import("@/routes/changes"), (m) => m.ChangesRoute),
         shouldRevalidate: () => false,
       },
       {
@@ -298,12 +247,16 @@ export const router = createBrowserRouter([
         // this form lets a dashboard entry open it without naming a pane. Host-aware through the
         // scope query like every other route.
         path: "space/:spaceId/changes/*",
-        element: changesRoute,
+        lazy: lazyScreen(() => import("@/routes/changes"), (m) => m.ChangesRoute),
         shouldRevalidate: () => false,
       },
     ],
   },
-], {
+];
+
+// Created once at module scope so the idle-lock in App can unmount/remount RouterProvider without
+// losing the current location (the router instance retains it; loaders re-run fresh on remount).
+export const router = createBrowserRouter(routes, {
   // The mount the bridge served this document under (ADR 0052): `/` at the root, `/collie/` behind
   // a proxy that gives Collie a path. Every route path above stays root-relative; the router puts
   // the mount in front of them and takes it off what it reads from the address bar.
@@ -326,3 +279,10 @@ const openGate: OpenGate = {
 };
 openPendingTarget(router, openGate);
 listenForInAppOpen(router, openGate);
+
+/** Fetch every lazy screen in the background once the app is idle, once per page load (main.tsx, after
+ *  the first paint). The list comes from the table itself, so a new lazy route is preloaded with no
+ *  second list to keep. */
+export function startRoutePreload(): void {
+  void schedulePreload(lazyLoadsOf(routes).loads);
+}

@@ -1,7 +1,7 @@
 // Settings section of the states playground. Split out of app.tsx; see that file's header comment
 // for the whole page's rules.
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 
 import { LauncherHowSheet } from "@/components/launcher-how-sheet";
 import { CommandPicker } from "@/components/new-command-picker";
@@ -9,12 +9,13 @@ import { FolderBrowse } from "@/components/new-space-browse";
 import { NoPromptsSheet } from "@/components/no-prompts-sheet";
 import { NotifyPrefsCard } from "@/components/notify-prefs-control";
 import { SpaceOverview } from "@/components/space-overview";
-import { ThemePickerControl, ThemePreviewSheet } from "@/components/theme-picker-control";
+import { ThemeBrowseSheet } from "@/components/theme-browse";
+import { ThemePasteSheet, ThemePickerControl, ThemePreviewSheet } from "@/components/theme-picker-control";
 import { CodexConsentSheet, SpeechCards, type SpeechCardsProps } from "@/components/speech-control";
 import { DEFAULT_THEME_ID, type Theme } from "@/lib/theme/schema";
 import { addImported, removeImported, shippedThemes } from "@/lib/theme/store";
 import { commandChoice, commandKey, commandOptions, offerFor, pickOfKey } from "@/lib/new-page";
-import type { FolderBrowseResponse, LauncherItem, RecentRun, SttCapability, SttHostStatus, WhistleStatus } from "@/lib/types";
+import type { LauncherItem, RecentRun, SttCapability, SttHostStatus, WhistleStatus } from "@/lib/types";
 import {
   devicesPaired,
   devicesUnpaired,
@@ -23,6 +24,7 @@ import {
   spacesWithWorktrees,
   watchedPanes,
 } from "../fixtures";
+import { BROWSE_HOME, browseFixture } from "../folder-browse-fixture";
 import { NewRouter, SettingsRouter } from "../harness";
 import { Card, Group, Section, Stage, type SectionDef } from "../layout";
 import { PhoneFrameCard } from "./shared";
@@ -89,43 +91,6 @@ function CommandPickerDemo({ run, pick, line = "" }: { run: boolean; pick: strin
 }
 
 // ── The New page's Browse row (#467) ──────────────────────────────────────────────────────────────
-
-const BROWSE_HOME = "/home/op";
-/** A small disk for the card: each folder's sub-folders, `*` marking a repository. */
-const BROWSE_TREE = new Map<string, readonly string[]>([
-  [BROWSE_HOME, ["docs", "src", "notes"]],
-  [`${BROWSE_HOME}/docs`, []],
-  [`${BROWSE_HOME}/notes`, []],
-  [`${BROWSE_HOME}/src`, ["*collie", "*plektra-api", "plektra-web", "*website"]],
-  [`${BROWSE_HOME}/src/collie`, []],
-  [`${BROWSE_HOME}/src/plektra-api`, []],
-  [`${BROWSE_HOME}/src/plektra-web`, []],
-  [`${BROWSE_HOME}/src/website`, []],
-]);
-
-/**
- * The bridge's walk over {@link BROWSE_TREE}: the text resolved under home, the nearest folder that
- * exists, the rest as a case-insensitive name filter. Outside home is the bridge's `unknown-path`.
- */
-const browseFixture: NonNullable<Parameters<typeof FolderBrowse>[0]["read"]> = (text) => {
-  const raw = text.trim();
-  const abs = (raw === "" || raw === "~" ? BROWSE_HOME : raw.startsWith("~/") ? `${BROWSE_HOME}/${raw.slice(2)}` : raw.startsWith("/") ? raw : `${BROWSE_HOME}/${raw}`).replace(/\/+$/u, "");
-  if (abs !== BROWSE_HOME && !abs.startsWith(`${BROWSE_HOME}/`)) return Promise.resolve({ outcome: "unknown-path" });
-  const parts = abs.slice(BROWSE_HOME.length).split("/").filter(Boolean);
-  for (let depth = parts.length; depth >= 0; depth--) {
-    const path = [BROWSE_HOME, ...parts.slice(0, depth)].join("/");
-    const subs = BROWSE_TREE.get(path);
-    if (subs === undefined) continue;
-    const filter = parts.slice(depth).join("/");
-    const folders = subs
-      .map((s) => ({ name: s.replace(/^\*/u, ""), git: s.startsWith("*") }))
-      .filter((f) => f.name.toLowerCase().startsWith(filter.toLowerCase()));
-    const parent = depth === 0 ? null : [BROWSE_HOME, ...parts.slice(0, depth - 1)].join("/");
-    const body: FolderBrowseResponse = { path, parent, folders, filter, truncated: false };
-    return Promise.resolve({ outcome: "body", body });
-  }
-  return Promise.resolve({ outcome: "unknown-path" });
-};
 
 /** The Folder field and the Browse row under it, over the fixed tree. Use this folder only fills the field. */
 function BrowseDemo({ initial }: { initial: string }) {
@@ -274,6 +239,43 @@ function paleTheme(): Theme {
   };
 }
 
+/**
+ * Three community themes for the Browse sheet: the shipped looks under ids of their own, as the
+ * host would hand them over. A layout effect answers `GET /api/themes/registry` before the sheet's
+ * own effect asks, and gives every other request to the page's fetch.
+ */
+function useStagedRegistry(): void {
+  useLayoutEffect(() => {
+    const SHA = "0123456789abcdef0123456789abcdef01234567";
+    const named: Array<[string, string, string, string]> = [
+      ["harbour", "harbour-night", "Harbour night", "Sam Rivera"],
+      ["nightwatch", "ember", "Ember", "jo"],
+      ["daylight", "sunroom", "Sunroom", "Kim"],
+    ];
+    const themes = named.flatMap(([from, id, name, author]) => {
+      const base = shippedThemes().find((theme) => theme.id === from);
+      if (base === undefined) return [];
+      const text = JSON.stringify({ ...base, id, name, author });
+      return [{ repo: `${author.split(" ")[0]?.toLowerCase() ?? "sam"}/${id}`, sha: SHA, path: "collie-theme.json", text }];
+    });
+    const body = JSON.stringify({ fetchedAt: "2026-11-07T06:30:00.000Z", ageMs: 3 * 60 * 60 * 1000, generated: null, dropped: 1, fetching: false, themes });
+    const real = window.fetch;
+    window.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+      if (url.pathname !== "/api/themes/registry") return real(input, init);
+      return Promise.resolve(new Response(body, { status: 200, headers: { "content-type": "application/json" } }));
+    };
+    return () => {
+      window.fetch = real;
+    };
+  }, []);
+}
+
+function ThemeBrowseDemo() {
+  useStagedRegistry();
+  return <ThemeBrowseSheet open onClose={() => {}} onInstall={() => {}} onTry={() => {}} />;
+}
+
 /** The real card over a library that holds one imported theme, put there for as long as the card is mounted. */
 function ThemePickerDemo() {
   useEffect(() => {
@@ -316,7 +318,7 @@ export function SettingsSection() {
         <Card
           state="theme-picker"
           label="the Theme card, one imported theme in the library"
-          reach="open Settings, Appearance. The card is the first one on the page, above System, Light and Dark."
+          reach="open Settings, Look and feel. The card is the first one on the page, above Light or dark."
           note="The real component over the real store. The pills are the shipped themes, then the imported one, each with a disc of its light and dark ground. Tapping a pill applies it to this whole page, because that is what it does on a phone; tap the first pill to come back. Import opens a file chooser, Export saves the active theme, Remove is a disabled slot until an imported theme is active, so nothing in the card changes height."
         >
           <PhoneFrameCard height={420}>
@@ -334,6 +336,34 @@ export function SettingsSection() {
         >
           <PhoneFrameCard height={880}>
             <ThemePreviewSheet theme={paleTheme()} onApply={() => {}} onCancel={() => {}} />
+          </PhoneFrameCard>
+        </Card>
+
+        <Card
+          state="theme-browse"
+          label="the Browse sheet, three themes"
+          reach="open Settings, Look and feel, and tap Browse community themes in the Theme card."
+          note="The host's copy of the community list, three hours old, one entry left out by the check. Each row is drawn from the theme's own tokens; Install opens the import preview. Nothing here fetches from the site: Refresh asks the host (M59 spec 06)."
+        >
+          <PhoneFrameCard height={844}>
+            <ThemeBrowseDemo />
+          </PhoneFrameCard>
+        </Card>
+
+        <Card
+          state="theme-paste"
+          label="the paste sheet, filled"
+          reach="open Settings, Look and feel, and tap Paste in the Theme card."
+          note="One field and Read. Read opens the same preview or refusal sheet as Import. A pasted link is refused with a sentence, and nothing is fetched (ADR 0106, 2026-11-07)."
+        >
+          <PhoneFrameCard height={844}>
+            <ThemePasteSheet
+              open
+              value={'{\n  "version": 1,\n  "id": "my-day",\n  "name": "My day",\n  "light": { "background": "#fdfaf3" }\n}'}
+              onChange={() => {}}
+              onRead={() => {}}
+              onCancel={() => {}}
+            />
           </PhoneFrameCard>
         </Card>
       </Group>
@@ -610,7 +640,7 @@ export function SettingsSection() {
                 changedAt: "2026-10-11T09:41:00.000Z",
                 switchable: { ...OPEN_ALL, codex: { ok: false, reason: "codex-signed-out" } },
               }}
-              hostName="bluefin"
+              hostName="lodge"
             />
           </Stage>
         </Card>
@@ -656,7 +686,7 @@ export function SettingsSection() {
               engine="phone"
               local={PHONE_COPY}
               persisted
-              hostName="bluefin"
+              hostName="lodge"
             />
           </Stage>
         </Card>
@@ -675,7 +705,7 @@ export function SettingsSection() {
               engine="phone"
               local={PHONE_COPY}
               persisted
-              hostName="bluefin"
+              hostName="lodge"
               initialOpen
             />
           </Stage>
@@ -721,7 +751,7 @@ export function SettingsSection() {
           <Stage height={420}>
             <div className="p-4">
               <NotifyPrefsCard
-                prefs={{ blocked: true, done: false, individual: true, updates: true, cache: false, machines: true }}
+                prefs={{ blocked: true, done: false, individual: true, updates: true, cache: false, machines: true, decisions: true }}
                 busy={false}
                 onToggle={() => {}}
                 entries={watchedPanes}
@@ -808,7 +838,7 @@ export function SettingsSection() {
           state="new-page-run-typed"
           label="New page, Shell, Type a command"
           reach="on the New page, switch to Shell and pick Type a command… in the Command select. It shows when the machine's launchers.toml leaves [phone] run on, which is the default."
-          note="One monospace field right under the select, with the corrections of the keyboard turned off and Go on the return key. The row is reserved only while the option is chosen, so picking it is a choice and typing moves nothing. On the real page the summary above Start reads Runs `htop` in ~/projects on bluefin, and Start checks the line first, so a line that skips permission prompts asks before its first run."
+          note="One monospace field right under the select, with the corrections of the keyboard turned off and Go on the return key. The row is reserved only while the option is chosen, so picking it is a choice and typing moves nothing. On the real page the summary above Start reads Runs `htop` in ~/projects on lodge, and Start checks the line first, so a line that skips permission prompts asks before its first run."
         >
           <Stage height={240}>
             <CommandPickerDemo run pick="typed" line="htop" />

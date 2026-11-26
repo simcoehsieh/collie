@@ -1,5 +1,6 @@
 import { memo, useRef, useState } from "react";
-import { TerminalSquare } from "lucide-react";
+
+import { Icon } from "@/components/icons/icon";
 
 import { cn } from "@/lib/utils";
 import { useTabLook, type TabLook } from "@/lib/tab-look";
@@ -7,6 +8,8 @@ import { LabelledStrip, STRIP_TAP_TARGET } from "@/components/ui/labelled-strip"
 import { StatusDot } from "@/components/status-badge";
 import { PaneActionsSheet } from "@/components/pane-actions-sheet";
 import { useLongPress } from "@/hooks/use-long-press";
+import { CrossfadeText } from "@/components/ui/crossfade-text";
+import { paneRowKey } from "@/lib/hosts";
 import { paneName } from "@/lib/pane-name";
 import { paneOrdinals } from "@/lib/pane-ordinal";
 import { shownStatus } from "@/lib/triage";
@@ -15,6 +18,7 @@ import type { Scope } from "@/lib/scope";
 import { t } from "@/lib/i18n";
 import { useLocale } from "@/hooks/use-locale";
 import { useRevealActive } from "@/hooks/use-reveal-active";
+import { useWidthClass } from "@/hooks/use-width-class";
 
 interface PaneStripProps {
   /** The panes that share the current tab (agents + shells), in stable order. */
@@ -75,12 +79,14 @@ export const PaneStrip = memo(function PaneStrip({
 }: PaneStripProps) {
   useLocale();
   const look = useTabLook();
+  const phone = useWidthClass() === "compact";
   const [sheetPane, setSheetPane] = useState<AgentView | null>(null);
   // Actions need both callbacks wired (revalidate on rename, navigate on close); without them the
   // pills stay plain tap-to-switch — long-press is inert.
   const actionsEnabled = !!onRenamed && !!onClosed;
   const scrollerRef = useRef<HTMLDivElement>(null);
-  useRevealActive(scrollerRef, currentPaneId);
+  // The pane screen remounts for every pane it opens: the memory key keeps this row where it stood.
+  useRevealActive(scrollerRef, currentPaneId, `panes:${panes[0]?.host ?? ""}:${panes[0]?.workspaceId ?? ""}:${panes[0]?.tabId ?? ""}`);
 
   if (panes.length < 2) return null;
 
@@ -131,11 +137,14 @@ export const PaneStrip = memo(function PaneStrip({
       >
         {/* `px-4` moves the gutter from the scroller onto the track, so the track covers the
             gutters too and the scroll width keeps both of them. */}
-        <div className="flex w-max min-w-full shrink-0 items-center gap-2 px-4 py-px">
+        {/* THE PHONE'S ROW IS 44px (ADR 0171): a 32px pill and 6px of air above and below it, and the pill's reach is
+            the row, top edge to bottom edge, so it meets the tab row's 44px and reaches nothing under it. */}
+        <div className={cn("flex w-max min-w-full shrink-0 items-center gap-2 px-4", phone ? "py-1.5" : "py-px")}>
           {panes.map((p) => (
             <PanePill
               key={p.paneId}
               look={look}
+              phone={phone}
               pane={p}
               active={p.paneId === currentPaneId}
               onSelect={onSelect}
@@ -168,6 +177,7 @@ export const PaneStrip = memo(function PaneStrip({
 
 function PanePill({
   look,
+  phone,
   pane,
   active,
   ordinal,
@@ -177,6 +187,8 @@ function PanePill({
 }: {
   /** The theme's tab look (lib/tab-look.ts). */
   look: TabLook;
+  /** The phone's 44px row: a 32px pill whose reach is the row (ADR 0171). */
+  phone: boolean;
   pane: AgentView;
   active: boolean;
   /** This pane's 1-based place in the row, given only when a neighbour reads the same (pane-ordinal.ts). */
@@ -249,6 +261,9 @@ function PanePill({
         // --card. The tint is a shade off --background, so the dot reads as it does everywhere else.
         // Upstream 1.27.0's folder look (a tinted, ringed open pane) is kept for a theme that names
         // `tabs: folder`, which the shipped app never does (lib/tab-look.ts, FORK_NEW_LOOK_ON).
+        // THE PHONE (ADR 0171): a 32px pill in 12px type. The reach resolves against the padding box, 1px inside the
+        // border, so 7px puts it on the 44px row's top and bottom edge: 1 + 30 + 1 + 2x6 of air.
+        phone && "h-8 text-[12px] before:-inset-y-[7px]",
         look === "folder"
           ? // The folder look: a tinted, ringed cell for the open pane, a `secondary` cell for the rest.
             active
@@ -260,11 +275,13 @@ function PanePill({
       )}
     >
       {isShell ? (
-        <TerminalSquare className="size-3.5 shrink-0" />
+        <Icon name="shell-pane" className="size-3.5 shrink-0" />
       ) : (
         <StatusDot status={shownStatus(pane)} live className="size-2.5" />
       )}
-      <span>{name}</span>
+      <span>
+        <CrossfadeText text={name} identity={paneRowKey(pane)} />
+      </span>
       {/* The number is part of the pill's own text, not a decoration beside it: a screen reader
           hearing two pills called "claude" is in exactly the trouble the eye is. FORK: the ink is the
           tonal-selected pair's, not `--primary`'s, because this pill's own `active` fill is tonal. */}

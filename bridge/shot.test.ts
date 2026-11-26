@@ -330,7 +330,8 @@ describe("the routes", () => {
     expect(verbs).toContain("shot");
     expect(verbs).toContain("probe");
     // NOT a read: a read-only device may watch a terminal, it may not start a browser.
-    expect(src).toContain("const isRead = !action || isPaneReadAction(action);");
+    // Upstream 1.28 adds a clause for the pins read (`action === "pins" && GET`) after these two.
+    expect(src).toContain("const isRead = !action || isPaneReadAction(action) ||");
     expect(isPaneReadAction("shot")).toBe(false);
     expect(isPaneReadAction("probe")).toBe(false);
   });

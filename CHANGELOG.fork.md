@@ -11,6 +11,64 @@ Version headings are upstream's — a fork entry records which upstream release 
 not a version of its own (`bin/collie version` reports upstream's number plus the commit, and that
 stays true).
 
+## On top of 1.30.1
+
+Merged upstream v1.30.1 (2026-11-27, with v1.28.0 through v1.30.0 under it): 10 releases, 2620 commits,
+120 conflicted files (172 against git's own merge base; the release branch's 1.27.x commits sit on
+upstream's main under other hashes, so the merge was computed from v1.27.4). Infra taken whole: the Send
+Protocol's reliability work (refused sends say what Collie saw, Send anyway, the agent's own word settles
+a send, words never lost, the calm send that empties the box at the tap), Claude Code 2.1.328–2.1.330,
+Codex, omp, pi, agy and opencode screen reads, the paired-device registry's racy-timestamp rule, Changes
+bound to Files' deny list, signed crew request size caps, no crew redirects, the silent-clear budget, the
+local key's read-only view, `?logical=1`, the WalkyTalky off switch and its prompt-free skill.
+UI taken in the fork's design: Settings as eleven pages with a search (the fork's gates moved onto the new
+pages), Profiles, the pane's account word, message pins, the fullscreen reply editor, the unsent-draft
+pencil, the session filter, the large-screen dashboard and keyboard shortcuts. Off as upstream ships them
+(experiments): tricks, the Hill, Rex, the local API, Claude data sends.
+
+- **Dropped, upstream now has it:** the fork's optimistic clear-on-tap send (upstream's calm send, M104,
+  does the same with tests; the fork's "Stop and edit what you sent" now arms on the verified send); the
+  paired-device registry's one-second stat throttle (it would have broken upstream's racy-timestamp rule,
+  which reads a CLI revocation on the very next request); the fork's lazy route elements with skeletons
+  for Settings, Updates, Crew, Machines, History, Changes and the conversations (upstream loads them
+  through the router's `lazy` now); the fork's text Wordmark (upstream draws the sidebar name as
+  outlines, and a branded build shows `BRAND_WORD` there instead).
+- **Off since this merge:** the fork's desktop hotkeys listener (`hooks/use-hotkeys.ts` stays for its
+  helpers): upstream's keyboard (`useShortcuts`) binds the same keys and two listeners moved twice per
+  press. The 44px phone tab and pane rows of ADR 0171 and the space door in the tab row
+  (`FORK_PHONE_ROWS_ON`): the pane header and the tab row keep the fork's shapes. Settings' theme picker,
+  "Make Collie your own" and Character (`FORK_THEMES_ON`: the header is the cat, which no character
+  replaces), the Zoom pill and Pane navigation rows, Report a problem and the first-run row on the new
+  Updates and about page.
+- **Kept the fork's, upstream's differs:** the header mark (`collie-home.tsx` keeps the cat; upstream's
+  mark contract, beads and character picker do not apply, and the app updating or an agent starting
+  turns the cat instead), the connection strip with its green "Connected" flash (upstream moved it onto
+  its mark), the pane menu's grouped rows (upstream's walky-off row and back-to-agent-view row ported in),
+  the tab row's dashed "+" and its launcher hold (the fork's sheet is now `launcher-pin-sheet.tsx`, so
+  upstream owns `new-tab-sheet.tsx`), the composer's in-field microphone and always-Send round button
+  (upstream's mic-first button and second draft mic are not drawn), and the fork's palette and tokens in
+  `index.css` (upstream's new tokens added beside them).
+- **Settings with maintainer-managed updates:** with no System page left, the Updates and about row sits
+  LAST on the index with no dot; Low power is on Keys and touch.
+- **Lockfiles:** both re-locked from the fork's own (`bun install` over the merged `package.json`), so
+  the 2026-11-26 upgrades and held versions stand; upstream's new web dependencies (MathJax, KaTeX, the
+  hast utilities, Phosphor and Iconoir glyph sets) were resolved fresh under the 7-day release age.
+- **Fixed while landing it:** the dashboard row's memo (`AgentCard`) compared five named props, so a
+  session filter's marks and a draft's pencil under another machine's address never reached a row whose
+  pane had not changed; it now compares every prop (handlers by presence, `draftScope` by value). The
+  phone's tab row had taken upstream's 44px cell into the fork's 30px row; it is the fork's 30px row
+  again, with upstream's clear inks and weights and no bar of ink under the open tab (the bar stays on
+  the large screen's bar). The sheet's handle row is `pb-0.5` under the redesign's 6px handle, so it is
+  the 1rem `SHEET_BODY_STICKY` sums. M102's "no tap vanishes" reaches the fork's controls: the in-field
+  microphone is dimmed with its tap kept (it says why it cannot record) and the Quick dock's harness
+  pills stay live while a send runs. The keyboard's hints sit on the fork's own controls (the cat mark,
+  the dashed "+", Find and the Chat/terminal row). The artifact pages load through `lazyScreen`.
+  Upstream's space door in the tab row is ported behind `FORK_PHONE_ROWS_ON`, off here.
+  The `/math/*` route called upstream's three-argument `serveStatic`, which in the fork takes the ETag
+  validator third, so the math store's root went in as a validator and `web/dist` was served instead;
+  it passes the root fourth now (`bridge/math/http.test.ts` pins the call). `lib/brand.ts` reads the
+  stock brand when no build defined `__BRAND__` (the sync skill's Playwright shots import app code).
+
 ## On top of 1.27.4
 
 Merged upstream v1.27.4 (2026-11-08, with v1.25.6 through v1.27.3 under it): 11 releases, 536 commits,

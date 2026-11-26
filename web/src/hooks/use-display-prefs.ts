@@ -100,7 +100,8 @@ export interface DisplayPrefs {
    * same reason wrap and font size are: it is a standing choice about how much of the screen the
    * mirror gets, so it has to survive a pane switch, a navigation and the app being closed.
    */
-  controlsOpen: boolean;
+  // FORK field: optional so a literal written for upstream's shape (tests, the playground) still types.
+  controlsOpen?: boolean;
   /**
    * FORK — WHICH VIEW EACH PANE OPENS IN: its conversation, or its terminal mirror.
    *
@@ -121,7 +122,8 @@ export interface DisplayPrefs {
    * thread one tap away rather than the other way round), and what keeps a shell pane out of a view
    * it has no journal for.
    */
-  paneView: Record<string, PaneView>;
+  // FORK field: optional for the same reason; absent reads as no pane chosen.
+  paneView?: Record<string, PaneView>;
   /**
    * Whether agent replies draw cc-stretch `{{short|long}}` stretches as tappable phrases (default:
    * false). Off, the markup reads as written, exactly as every surface drew it before this existed.
@@ -194,7 +196,8 @@ export function paneViewFor(
   paneKey: string,
   isAgent: boolean,
 ): PaneView {
-  const chosen = Object.hasOwn(prefs.paneView, paneKey) ? prefs.paneView[paneKey] : undefined;
+  const views = prefs.paneView ?? {};
+  const chosen = Object.hasOwn(views, paneKey) ? views[paneKey] : undefined;
   if (chosen === "transcript") return isAgent ? "transcript" : "terminal";
   return "terminal";
 }
@@ -215,7 +218,7 @@ export function seedPaneView(paneKey: string, view: PaneView): void {
   try {
     if (typeof localStorage === "undefined") return;
     const current = loadPrefs();
-    savePrefs({ ...current, paneView: { ...current.paneView, [paneKey]: view } });
+    savePrefs({ ...current, paneView: { ...(current.paneView ?? {}), [paneKey]: view } });
   } catch {
     // Ignore quota / SSR write errors — the pane simply opens on its default view.
   }
@@ -736,7 +739,7 @@ export function useDisplayPrefs(): UseDisplayPrefsReturn {
     setPrefs((p) => {
       // Re-inserted at the END even when it is already there, so "most recently chosen" is the
       // order the cap trims from — the same touch-on-hit rule the bridge's journal cache uses.
-      const { [paneKey]: _dropped, ...rest } = p.paneView;
+      const { [paneKey]: _dropped, ...rest } = p.paneView ?? {};
       const merged = { ...rest, [paneKey]: view };
       const entries = Object.entries(merged);
       const paneView: DisplayPrefs["paneView"] =

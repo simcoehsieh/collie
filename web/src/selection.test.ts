@@ -57,9 +57,13 @@ describe("touch selection", () => {
   it("does not disable selection outside that block", () => {
     // The one way this fix becomes a desktop regression: a `user-select: none` that escapes the
     // media query. Every occurrence in the file must be inside it.
+    // Upstream 1.30's pinnable chat block is the one other: its own touch-only rule (`@media (pointer: coarse)`,
+    // index.css "A CHAT BLOCK ON A TOUCH SCREEN"), which a mouse never meets either.
     const inside = touchBlock();
+    const pinnable = /@media \(pointer: coarse\) \{\s*\[data-block\]\[data-pinnable\]:not\(\[data-selectable\]\) \{[^}]*\}\s*\}/.exec(CSS)?.[0] ?? "";
+    expect(pinnable).not.toBe("");
     const all = [...CSS.matchAll(/user-select:\s*none/g)];
-    const within = [...inside.matchAll(/user-select:\s*none/g)];
+    const within = [...inside.matchAll(/user-select:\s*none/g), ...pinnable.matchAll(/user-select:\s*none/g)];
     expect(all).toHaveLength(within.length);
   });
 });

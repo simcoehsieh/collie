@@ -60,7 +60,6 @@
 
 import type { CSSProperties } from "react";
 
-import type { CollieMarkProps } from "@/components/collie-mark";
 
 // Every animation is named `cm-*` (the ramp's contract, see above) and every one of them is
 // switched on by a STATE CLASS and by nothing else — `cm-live`, `cm-blocked`, `cm-done`. A bare
@@ -114,7 +113,24 @@ const vars = (state: MarkState, paper: string): CSSProperties => {
   return set as CSSProperties;
 };
 
-export type MeowMarkProps = CollieMarkProps & {
+/** The props the cat took from upstream's CollieMark before 1.28 moved that mark to the mark contract
+ *  (`mark-contract.ts`, a `state` word in place of `loading`). Stated here so the cat keeps its own. */
+interface MeowMarkBaseProps {
+  /** Rendered width and height, in pixels. */
+  size?: number;
+  /** While something is fetching: the cursor blinks and the accents come to full chroma. */
+  loading?: boolean;
+  /** Whatever the mark is sitting on, for the knockout. Ink follows `currentColor`. */
+  paper?: string;
+  /** An accessible name. Without one the mark is decorative and hidden from assistive tech. */
+  title?: string;
+  /** Forwarded to the element. The mark is often muted or dimmed by its host. */
+  className?: string;
+  /** `header` below about 80px: the drawing cropped and its line thickened. */
+  weight?: "full" | "header";
+}
+
+export type MeowMarkProps = MeowMarkBaseProps & {
   /** What the herd is doing. Omitted is `idle`, the rest drawing. `loading` wins over it: a
    *  connection that is not answering outranks anything the herd has to say. */
   state?: MarkState;
@@ -139,6 +155,10 @@ export function MeowMark({
       viewBox="18 18 144 144"
       role={title === undefined ? "presentation" : "img"}
       aria-label={title}
+      // The mark contract's two attributes (upstream 1.28, components/mark-contract.ts), so every host's
+      // test reads this mark as it reads upstream's: working is `loading`, any other face is `rest`.
+      data-mark="meow"
+      data-state={showing === "working" ? "loading" : "rest"}
       style={{ display: "block", flex: "none", ...vars(showing, paper) }}
     >
       <style>{STYLE}</style>

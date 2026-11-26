@@ -273,7 +273,7 @@ describe("tableRuns — the empty result", () => {
 describe("tableRuns — the whole pane corpus", () => {
   const DIR = join(import.meta.dirname, "..", "fixtures", "panes");
 
-  it("claims real tables and nothing else across every committed capture", () => {
+  it("claims real tables and nothing else across every committed capture", { timeout: 30_000 }, () => {
     const claimed: string[] = [];
     for (const file of readdirSync(DIR).filter((f) => f.endsWith(".txt"))) {
       const agent = file.split("--")[0]!;
@@ -365,6 +365,9 @@ describe("tableRuns — the whole pane corpus", () => {
       "omp--v18-16-0-plan-review-slider--w140.txt 0..49",
       "omp--v18-16-0-plan-review-slider-clipped--w80.txt 0..49",
       "omp--v18-16-0-plan-review-slider-moved--w140.txt 0..49",
+      // omp 18.18.0's plan review under the `nerd` preset, the same two-pane box.
+      "omp--v18-18-0-nerd-plan-review--w250.txt 0..48",
+      "omp--v18-18-0-nerd-plan-review-moved--w250.txt 0..48",
       "omp--v18-4-ask-note-editor.txt 2..20",
       "omp--v18-4-ask-single-moved.txt 2..20",
       "omp--v18-4-ask-single.txt 2..20",

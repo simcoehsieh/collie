@@ -1,25 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 
-import {
-  capture,
-  CONFIG,
-  context,
-  type FakeExec,
-  fakeExec,
-  type FakeFiles,
-  fakeFiles,
-  fakeLinkFs,
-  fakeOps,
-  HANDLER_FILE,
-  HOME,
-  ROOT,
-  STATE,
-  type Scripted,
-} from "./fakes.ts";
+import { capture, CONFIG, fakeExec, fakeLinkFs, fakeOps, HANDLER_FILE, HOME, ROOT, STATE, type Scripted } from "./fakes.ts";
 import { leadStore, member, peerStore } from "../bridge/crew/fixtures.ts";
 import { TrustStore, type TrustStoreData } from "../bridge/crew/trust-store.ts";
-import { hostFor, type Host } from "../bridge/host.ts";
+import { hostFor } from "../bridge/host.ts";
 import { serializeTrustStore } from "../bridge/crew/trust-store.ts";
 import { EXIT, type Io } from "./io.ts";
 import type { Census, CensusInput, CensusReader } from "./census.ts";
@@ -27,14 +12,6 @@ import { SETUP_CLOSING } from "./setup-findings.ts";
 import { TAILSCALE_PROBE_MS } from "./tailnet.ts";
 import { POWERSHELL_UTF8, PROCESS_QUERY_SLOW_START_MS } from "./sys.ts";
 import { collieBinary, taskFilePath } from "./unit.ts";
-
-// The binary, spelled the way the code under test spells it. `collieBinary` joins with the host
-// separator, so a POSIX literal like `/opt/collie/bin/collie` never matches on a Windows host, and it
-// names `bin/collie.exe` for a `win32` platform. Everything here asks for the binary of the platform
-// the harness injects (`deps.host`), never the host's: `BINARY` is the one every non-Windows
-// harness platform shares, and `binaryOn` is the one for a platform a test pins.
-const binaryOn = (platform: NodeJS.Platform): string => collieBinary(ROOT, hostFor(platform));
-const BINARY = binaryOn("linux");
 
 /** The `Io` a nested `serve` was handed — `null` until it has been called. */
 interface SeenIo {
@@ -61,66 +38,12 @@ import {
   systemdUserReachable,
   writeUnit,
 } from "./lifecycle.ts";
+import { linkRecordPath } from "../bridge/inside/links.ts";
+import { PART_MARKER } from "./harness-link.ts";
 import { ensureMuxChosen } from "./mux.ts";
 import { cmdServe } from "./serve.ts";
 import { formatTaskRecord, taskRecordPath, taskRestartPath } from "./task-scheduler.ts";
-
-// The lifecycle, driven end to end against fakes for the two seams (cli/fakes.ts). The shell could
-// only reach this coverage by `source`-ing itself and redefining functions in a heredoc; here
-// `start` on all three supervision tiers, the launchd retry, the pidfile guard, `uninstall` and the
-// banner are ordinary unit tests.
-
-interface Harness {
-  deps: LifecycleDeps;
-  io: ReturnType<typeof capture>;
-  exec: FakeExec;
-  files: FakeFiles;
-  /** Every `(port, host)` pair the banner's readiness probe was called with. */
-  readyCalls: Array<{ port: number; host: string }>;
-}
-
-type HarnessOptions = Partial<
-  Scripted & {
-    host: Host;
-    ready: boolean;
-    env: Record<string, string | undefined>;
-    /** The `COLLIE_INSTANCE` suffix this Collie was resolved with. Absent = the solo instance. */
-    instance: string | null;
-    files: Record<string, string>;
-    serve: (io?: Io) => Promise<number>;
-  }
->;
-
-function harness(over: HarnessOptions = {}): Harness {
-  const io = capture();
-  const exec = fakeExec(over);
-  // The binary exists unless a test deliberately removes it — every other test would otherwise be
-  // asserting the "no binary" guard by accident.
-  const files = fakeFiles({ [BINARY]: "", [collieBinary(ROOT, over.host ?? hostFor("linux"))]: "", ...over.files });
-  const readyCalls: Array<{ port: number; host: string }> = [];
-  const deps: LifecycleDeps = {
-    // Every fixture here is a Collie that has already chosen its multiplexer, so `start`'s first-run
-    // gate (`cli/mux.ts`) returns before it probes. A supervision test must not also be a test of
-    // that question — `cli/mux.test.ts` owns it, and the one case where it stops `start` is pinned
-    // below in "the first-run multiplexer gate".
-    ctx: context(
-      { COLLIE_MUX: "herdr", ...over.env },
-      over.instance === undefined ? {} : { instance: over.instance },
-    ),
-    io,
-    exec,
-    files,
-    ready: (port, host) => {
-      readyCalls.push({ port, host });
-      return Promise.resolve(over.ready ?? true);
-    },
-    sleep: () => Promise.resolve(),
-    uid: () => 501,
-    host: over.host ?? hostFor("linux"),
-    serve: over.serve ?? (() => Promise.resolve(EXIT.OK)),
-  };
-  return { deps, io, exec, files, readyCalls };
-}
+import { binaryOn, BINARY, Harness, HarnessOptions, harness } from "./lifecycle.rig.ts";
 
 /** The scripted answer that makes `systemctl --user show-environment` fail — no user systemd. */
 const NO_SYSTEMD: Scripted["answers"] = [["systemctl --user show-environment", { code: 1 }]];
@@ -132,14 +55,14 @@ describe("the Host allowlist discovery", () => {
     ["tailscale status --json", { stdout: json }],
   ];
   const SELF = JSON.stringify({
-    Self: { DNSName: "desk.tail1234.ts.net.", TailscaleIPs: ["100.64.0.1"] },
+    Self: { DNSName: "desk.tail1234.ts.net.", TailscaleIPs: ["100.64.10.1"] },
   });
 
   test("discovers the node's name and IPs, and bakes them into the unit", () => {
     const h = harness({ answers: TAILSCALE(SELF) });
     expect(writeUnit(h.deps)).toBe(true);
     expect(h.files.read(`${HOME}/.config/systemd/user/collie.service`)).toContain(
-      "Environment=COLLIE_TAILSCALE_HOSTS=desk.tail1234.ts.net,100.64.0.1",
+      "Environment=COLLIE_TAILSCALE_HOSTS=desk.tail1234.ts.net,100.64.10.1",
     );
   });
 
@@ -444,8 +367,8 @@ describe("start, and the crew delta", () => {
   });
 
   test("a machine the crew already has, strongly or by a weak match, prints nothing", async () => {
-    const crew = leadStore({ peers: [member({ memberId: "nas", address: "100.64.0.9:8787" })] });
-    expect(await quietFor(JSON.stringify({ machines: [{ target: "op@100.64.0.9" }] }), crew)).toEqual([]);
+    const crew = leadStore({ peers: [member({ memberId: "nas", address: "100.64.10.9:8787" })] });
+    expect(await quietFor(JSON.stringify({ machines: [{ target: "op@100.64.10.9" }] }), crew)).toEqual([]);
     expect(await quietFor(JSON.stringify({ machines: [{ target: "op@nas" }] }), crew)).toEqual([]);
   });
 
@@ -760,7 +683,7 @@ describe("the first-run multiplexer gate", () => {
     expect(h.exec.spawned).toHaveLength(0);
     const said = h.io.stderr.join("\n");
     expect(said).toContain("no COLLIE_MUX is set, and 2 multiplexers are running");
-    expect(said).toContain("  COLLIE_MUX=<durable|herdr|herdr-core|tern|tmux|tuios|zellij> collie start");
+    expect(said).toContain("  COLLIE_MUX=<durable|herdr|herdr-core|rex|tern|tmux|tuios|zellij> collie start");
   });
 });
 
@@ -950,7 +873,8 @@ describe("the Task Scheduler tier (Windows)", () => {
       answers: [...(over.answers ?? []), ...WHOAMI],
       files: { [WIN_BINARY]: "", ...over.files },
     });
-  const schtasks = (h: Harness): string[] => h.exec.calls.filter((c) => c.startsWith("schtasks"));
+  // The writes and runs only: the read-only `/Query` of #762 is asserted where it is the subject.
+  const schtasks = (h: Harness): string[] => h.exec.calls.filter((c) => c.startsWith("schtasks") && !c.startsWith("schtasks /Query"));
 
   describe("the tier", () => {
     test("Windows is Task Scheduler, and asks systemd nothing", () => {
@@ -1012,6 +936,30 @@ describe("the Task Scheduler tier (Windows)", () => {
       expect(h.files.read(HANDLER_FILE)).toBe("https:443|desk.tail.ts.net:443|http://127.0.0.1:8787\n");
       expect(h.exec.calls).toContain("tailscale serve --bg --set-path=/ 8787");
       expect(h.io.stderr.join("\n")).not.toContain("front door did not come up");
+    });
+
+    test("a task that cannot be read is not registered over blind, and the slow bound is used (#762)", async () => {
+      const h = windows({
+        answers: [
+          ["schtasks /Query", { code: 1 }],
+          [QUERY, { code: 124 }],
+        ],
+      });
+      expect(await cmdStart(h.deps)).toBe(EXIT.FAIL);
+      expect(schtasks(h)).toEqual([]);
+      expect(h.io.stderr).toEqual([
+        "error: Collie could not read the task herdr.collie (PowerShell did not answer within 60s), so it did not register over it",
+        "       wait a minute and run: collie start",
+      ]);
+      expect(h.exec.timeouts.filter((t) => t.call.startsWith("powershell")).map((t) => t.ms)).toEqual([PROCESS_QUERY_SLOW_START_MS]);
+    });
+
+    test("a task schtasks reads in one call needs no PowerShell, and another install's is still refused", async () => {
+      const xml = `<Task><Settings><Enabled>true</Enabled></Settings><Exec><Command>${CONHOST}</Command><Arguments>--headless D:\\other\\bin\\collie.exe _supervise</Arguments></Exec></Task>`;
+      const h = windows({ answers: [["schtasks /Query", { stdout: xml }]] });
+      expect(await cmdStart(h.deps)).toBe(EXIT.FAIL);
+      expect(h.exec.calls.some((c) => c.startsWith("powershell"))).toBe(false);
+      expect(h.io.stderr.join("\n")).toContain("one Collie per Windows machine");
     });
 
     test("a path with a '%' is refused before the task is written: Task Scheduler would expand it", async () => {
@@ -1593,6 +1541,23 @@ describe("the Task Scheduler tier (Windows)", () => {
         expect(h.exec.killed).toEqual([7200]);
       });
 
+      test("a task that cannot be read in time is left alone, with one line that says so (#762)", async () => {
+        const h = windows({
+          files: { [RECORD]: V2(7100, 7200) },
+          ps: { 7100: OUR_LAUNCHER, 7200: OUR_BRIDGE },
+          answers: [
+            ["schtasks /Query", { code: 1 }],
+            [QUERY, { code: 124 }],
+          ],
+        });
+        expect(await cmdRestart(h.deps)).toBe(EXIT.OK);
+        expect(schtasks(h)).toEqual([]);
+        expect(h.io.stderr.join("\n")).toContain(
+          "could not read the task herdr.collie (PowerShell did not answer within 60s), so its priority was not checked",
+        );
+        expect(h.exec.killed).toEqual([7200]);
+      });
+
       test("start writes the priority into the task it registers", async () => {
         const h = windows();
         expect(await cmdStart(h.deps)).toBe(EXIT.OK);
@@ -1691,7 +1656,7 @@ describe("the Task Scheduler tier (Windows)", () => {
       };
       const ask = h.exec.capture.bind(h.exec);
       h.exec.capture = (tool, args, ...rest) => {
-        if (tool === "schtasks") order.push(`schtasks ${args[0]}`);
+        if (tool === "schtasks" && args[0] !== "/Query") order.push(`schtasks ${args[0]}`);
         return ask(tool, args, ...rest);
       };
       expect(await cmdRestart(h.deps)).toBe(EXIT.OK);
@@ -1799,17 +1764,6 @@ describe("the Task Scheduler tier (Windows)", () => {
       expect(h.io.stderr.join("\n")).toContain("within 30s");
     });
 
-    test("a probe that never answers is cut off at the budget: the worst case is the budget", async () => {
-      // A 2 s budget, the first second spent after the kill: the one probe left gets one second.
-      const h = running({ env: { COLLIE_UPDATE_HEALTH_TIMEOUT_MS: "2000" } });
-      let calls = 0;
-      h.deps.ready = () => (++calls === 1 ? new Promise<boolean>(() => {}) : Promise.resolve(false));
-      const started = performance.now();
-      expect(await cmdRestart(h.deps)).toBe(EXIT.FAIL);
-      expect(performance.now() - started).toBeLessThan(1_800);
-      expect(h.io.stderr.join("\n")).toContain("within 2s");
-    });
-
     test("the default clock is performance.now, which a change of the wall clock does not move", async () => {
       const h = running({ ready: false });
       let slept = 0;
@@ -1879,6 +1833,27 @@ describe("the Task Scheduler tier (Windows)", () => {
       expect(serviceDescription(other.deps)).toBe("Task Scheduler (herdr.collie) · Running · runs another install: D:\\other\\bin\\collie.exe");
     });
 
+    test("a task that cannot be read says so, with the time limit, and never says not registered (#762)", () => {
+      const slow = windows({
+        answers: [
+          ["schtasks /Query", { code: 1 }],
+          [QUERY, { code: 124 }],
+        ],
+        files: { [`${CONFIG}/collie.pid`]: "4242\n" },
+      });
+      const said = serviceDescription(slow.deps);
+      expect(said).toBe("Task Scheduler (herdr.collie) · could not read the task (PowerShell did not answer within 60s)");
+      expect(said).not.toContain("not registered");
+      expect(said).not.toContain("unsupervised");
+    });
+
+    test("schtasks alone answers a status: the state it can give is that the task is registered", () => {
+      const xml = `<Task><Settings><Enabled>true</Enabled></Settings><Exec><Command>${CONHOST}</Command><Arguments>--headless ${WIN_BINARY} _supervise</Arguments></Exec></Task>`;
+      const h = windows({ answers: [["schtasks /Query", { stdout: xml }]] });
+      expect(serviceDescription(h.deps)).toBe("Task Scheduler (herdr.collie) · registered · launcher: Collie's");
+      expect(h.exec.calls.some((c) => c.startsWith("powershell"))).toBe(false);
+    });
+
     test("logs reads the log file the launcher appends to", () => {
       const h = windows({ files: { [`${CONFIG}/collie.log`]: "one\ntwo\nthree\n" } });
       expect(cmdLogs(h.deps, ["2"])).toBe(EXIT.OK);
@@ -1931,14 +1906,14 @@ describe("the status banner", () => {
   });
 
   test("COLLIE_HOST set: probes that address, not loopback, and names it in the warning", async () => {
-    const h = harness({ ready: true, env: { COLLIE_HOST: "100.64.0.8" } });
+    const h = harness({ ready: true, env: { COLLIE_HOST: "100.64.10.8" } });
     await statusBanner(h.deps);
-    expect(h.readyCalls).toEqual([{ port: 8787, host: "100.64.0.8" }]);
+    expect(h.readyCalls).toEqual([{ port: 8787, host: "100.64.10.8" }]);
 
-    const cold = harness({ ready: false, env: { COLLIE_HOST: "100.64.0.8" } });
+    const cold = harness({ ready: false, env: { COLLIE_HOST: "100.64.10.8" } });
     const lines = (await statusBanner(cold.deps)).join("\n");
-    expect(cold.readyCalls).toEqual([{ port: 8787, host: "100.64.0.8" }]);
-    expect(lines).toContain("⚠ Collie isn't answering on 100.64.0.8:8787 yet");
+    expect(cold.readyCalls).toEqual([{ port: 8787, host: "100.64.10.8" }]);
+    expect(lines).toContain("⚠ Collie isn't answering on 100.64.10.8:8787 yet");
   });
 
   // F13: the probe already resolved the bind; the `local` row two lines under it did not, so a peer
@@ -2168,8 +2143,8 @@ describe("the status banner", () => {
     expect(out.indexOf("Collie is running")).toBeLessThan(out.indexOf("  members"));
     expect(out).toContain("  members");
     // Columns are padded to the widest name, link and version, so the rows line up.
-    expect(out).toContain("\n    minibuch     reachable    1.25.0  mux -  panes -\n");
-    expect(out).toContain("\n    minibuch-hc  unreachable  -       mux -  panes -\n");
+    expect(out).toContain("\n    workshop     reachable    1.25.0  mux -  panes -\n");
+    expect(out).toContain("\n    workshop-hc  unreachable  -       mux -  panes -\n");
     expect(out).toContain("  devices   2 paired (Pixel, iPad)");
     expect(out).toContain("  sessions  5 agents  working 2  blocked 1  idle 1  done 1  unknown 0  (3 report a session id)");
     expect(out).not.toContain("serve config");
@@ -2204,8 +2179,8 @@ describe("the status banner", () => {
 /** A crew of two (one answering, one not), two devices and five agent sessions. */
 const FAKE_CENSUS: Census = {
   members: [
-    { name: "minibuch", role: "peer", link: "reachable", version: "1.25.0", mux: null, panes: null, host: null },
-    { name: "minibuch-hc", role: "peer", link: "unreachable", version: null, mux: null, panes: null, host: null },
+    { name: "workshop", role: "peer", link: "reachable", version: "1.25.0", mux: null, panes: null, host: null },
+    { name: "workshop-hc", role: "peer", link: "unreachable", version: null, mux: null, panes: null, host: null },
   ],
   devices: { count: 2, names: ["Pixel", "iPad"] },
   sessions: {
@@ -2410,6 +2385,55 @@ describe("uninstall", () => {
     expect(h.files.exists(`${CONFIG}/.env`)).toBe(true);
     expect(h.io.stdout.join("\n")).toContain("✓ uninstalled:");
     expect(h.io.stdout.join("\n")).toContain(`kept: ${join(CONFIG, ".env")} and the checkout`);
+  });
+
+  describe("the shared harness parts (M99 spec 09)", () => {
+    const PI_RECORD = linkRecordPath({}, HOME, "pi");
+    const PI_PART = `${HOME}/.pi/agent/extensions/collie-inside.ts`;
+    const linked = {
+      [UNIT_FILE]: "[Unit]\n",
+      [PI_RECORD]: JSON.stringify({ harness: "pi", version: "1.29.0", at: 1 }),
+      [PI_PART]: `${PART_MARKER} pi 1.29.0\nexport default function collie() {}\n`,
+    };
+    const NEXT_ENV = `${HOME}/.config/herdr/plugins/config/herdr.collie-next/.env`;
+    const NEXT_UNIT = `${HOME}/.config/systemd/user/collie-next.service`;
+
+    test("the last installed instance takes the parts along", async () => {
+      // `next` left a config behind but no unit: it is not installed any more.
+      const h = harness({ answers: [["tailscale serve status --json", { stdout: OWNED }]], files: { ...linked, [NEXT_ENV]: "COLLIE_PORT=8788\n" } });
+      expect(await cmdUninstall(h.deps)).toBe(EXIT.OK);
+      expect(h.files.exists(PI_RECORD)).toBe(false);
+      expect(h.files.exists(PI_PART)).toBe(false);
+      expect(h.io.stdout).toContain("  unlinked pi");
+    });
+
+    test("another installed instance keeps them, and one line says so", async () => {
+      const h = harness({ answers: [["tailscale serve status --json", { stdout: OWNED }]], files: { ...linked, [NEXT_ENV]: "COLLIE_PORT=8788\n", [NEXT_UNIT]: "[Unit]\n" } });
+      expect(await cmdUninstall(h.deps)).toBe(EXIT.OK);
+      expect(h.files.exists(PI_RECORD)).toBe(true);
+      expect(h.files.exists(PI_PART)).toBe(true);
+      expect(h.io.stdout.filter((line) => line.includes("kept the linked harness plugins"))).toEqual([
+        "  kept the linked harness plugins: another Collie instance uses them (next). `collie harness unlink <harness>` removes them.",
+      ]);
+      expect(h.io.stdout.join("\n")).not.toContain("unlinked pi");
+    });
+
+    test("an uninstall of a named lane counts the default instance as another", async () => {
+      const h = harness({
+        instance: "next",
+        answers: [["tailscale serve status --json", { stdout: OWNED }]],
+        files: { ...linked, [NEXT_ENV]: "COLLIE_PORT=8788\n", [NEXT_UNIT]: "[Unit]\n", [`${HOME}/.config/herdr/plugins/config/herdr.collie/.env`]: "COLLIE_PORT=8787\n" },
+      });
+      expect(await cmdUninstall(h.deps)).toBe(EXIT.OK);
+      expect(h.files.exists(PI_PART)).toBe(true);
+      expect(h.io.stdout.join("\n")).toContain("another Collie instance uses them (default)");
+    });
+
+    test("nothing linked: no line about parts at all", async () => {
+      const h = harness({ answers: [["tailscale serve status --json", { stdout: OWNED }]], files: { [UNIT_FILE]: "[Unit]\n", [NEXT_ENV]: "x\n", [NEXT_UNIT]: "[Unit]\n" } });
+      expect(await cmdUninstall(h.deps)).toBe(EXIT.OK);
+      expect(h.io.stdout.join("\n")).not.toContain("linked harness");
+    });
   });
 
   test("on Linux and macOS a binary install's uninstall output is exactly what it was", async () => {

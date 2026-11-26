@@ -36,6 +36,24 @@ need a rule to be read right.
 - `default` is required. The other keys are platform names: `win32`, `darwin` or `linux`.
 - The parser keeps the default in `keys.submit` and `keys.queueKey`, and the rest in `submitByPlatform` and `queueKeyByPlatform`.
 - The bridge resolves them with `forPlatform` from `process.platform`. `profileForPlatform` does both steps.
+- `wsl` is Linux under WSL (`surfacePlatform` in `bridge/host.ts`). For a send, the bridge reads the pane's agent environment where the multiplexer names its process: with neither `WSL_DISTRO_NAME` nor `WSL_INTEROP` the pane gets the `linux` keys (`paneSurfacePlatform`, issue 797).
+
+## Command list
+
+- `idle.volatile.below.commandList.pointerFill` says the highlighted entry has no glyph and stands on a fill of its own. The box's fill is what the top edge row paints in the column where the command starts.
+- A read without colour finds no pointer there, so a command is not entered over that list.
+- `commandList.inEdgeRun` says the list stands in the box's own edge run, right over the top edge. The interior walk ends at the list's lowest entry.
+- A list in that run that is not the typed command's own reads as holding Enter, like a dialog over the box.
+
+## Rows under the box
+
+- `idle.volatile.below.hints` lists the rows under the box that the harness hides or swaps while the box holds text. The Send Protocol leaves them out of its count of rows under the box.
+- `idle.volatile.below.losesText: true` says a hint row may lose words when the box gets its first character, and keep the rest (Codex hides `? for shortcuts` and keeps a notice after it). A later row under the box then counts as that hint row when its words are the hint row's words with some left out, in the same order, at least one kept. Each hint row stands for at most one later row. A row with a word added or changed, and a row that no hint row of the first read gives, still count. The field needs `hints` and may only be `true`.
+
+## Paste
+
+- `paste.block` says the harness takes one bracketed paste of a whole text and folds a long one into `collapse.pattern`.
+- `paste.foldLines` says what the fold's `lines` group counts: `breaks` (the default, Claude Code) or `lines` (opencode). It needs `paste.block`.
 
 ## Identity
 

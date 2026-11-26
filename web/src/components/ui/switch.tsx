@@ -10,11 +10,13 @@ interface SwitchProps {
   "aria-labelledby"?: string;
   /** Point at the sentence that says why a disabled switch is disabled. */
   "aria-describedby"?: string;
+  /** Extra classes on the button: a row that is a target of its own lifts the switch above it and widens its reach. */
+  className?: string;
 }
 
 // Minimal accessible toggle (no Radix dependency): a button with role="switch". The thumb slides
 // across a pill track; colors follow the theme tokens used elsewhere.
-function Switch({ checked, onCheckedChange, disabled, id, ...rest }: SwitchProps) {
+function Switch({ checked, onCheckedChange, disabled, id, className, ...rest }: SwitchProps) {
   return (
     <button
       id={id}
@@ -44,9 +46,16 @@ function Switch({ checked, onCheckedChange, disabled, id, ...rest }: SwitchProps
         // means a 2px border pulls the content box in 2px, so with the border on one side only, the
         // thumb's `translate-x-0.5` rest position was 4px when off and 2px when on — the thumb hopped
         // sideways on every flip. Same box in both states, no hop.
+        //
+        // The ON track is the theme's `control-on-foreground`, the ink of "this control is on", and the
+        // thumb stays `background` on it: a solid track the card cannot swallow (the pale `control-on`
+        // tint is 1.2:1 on a card) and a thumb that clears 3:1 on it in every shipped theme, both
+        // halves (`themes.test.ts` holds it). The switch is the only thing in the app that shows a
+        // feature is on: no lit row title, no tinted row, no count.
         checked
           ? "border-2 border-transparent bg-primary"
           : "border-2 border-transparent bg-muted-foreground/35",
+        className,
       )}
       {...rest}
     >

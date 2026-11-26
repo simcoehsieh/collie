@@ -119,7 +119,8 @@ describe("Maintainer-managed updates", () => {
 
   it("the route names its update information and keeps the release-check control", async () => {
     mount(info(), <UpdatesRoute />);
-    expect(await screen.findByRole("heading", { name: "Update information" })).toBeInTheDocument();
+    // Since 1.30 the route is the Settings page "Updates and about" (ADR 0170); its index row has the same name.
+    expect(await screen.findByRole("heading", { name: "Updates and about" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check for updates" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Release notes" })).toHaveAttribute("href", URL);
     expect(screen.queryByRole("button", { name: /Update to/ })).toBeNull();

@@ -107,3 +107,11 @@ export const FORK_NEW_LOOK_ON: boolean = import.meta.env.MODE === "test";
 // off here (lib/belt-pins.ts), and Zoom opens from the pane menu instead, so the row would switch
 // nothing. Off here, Settings draws no Zoom pill row. Tests run with it.
 export const FORK_ZOOM_PILL_CHOICE_ON: boolean = import.meta.env.MODE === "test";
+
+
+// FORK: NO 44PX PHONE ROWS (2026-11-27, at the 1.30.1 merge). Upstream 1.30 (ADR 0171) draws the pane's tab
+// row and pane row at the 44px tap floor on a phone and moves the space's door out of the header into the
+// tab row's first cell. That restyles the pane header and tab row, whose fork shapes are standing (FORK.md:
+// the one-tap pane header, the tab row's dashed "+"). Off here, the phone keeps the 30px rows and the
+// header's second line. Tests run with upstream's rows.
+export const FORK_PHONE_ROWS_ON: boolean = import.meta.env.MODE === "test";

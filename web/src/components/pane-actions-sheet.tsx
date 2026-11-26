@@ -1,11 +1,15 @@
-import { Children, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Children, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowRightLeft, BookOpen, Bug, Camera, ChevronDown, Copy, Ellipsis, FileCode2, FileDiff, GitBranchPlus, Maximize2, MessagesSquare, Monitor, Pencil, Pin, PinOff, ScrollText, Search, Settings2, SlidersHorizontal, SquareTerminal, XCircle, ZoomIn } from "lucide-react";
+import { Icon } from "@/components/icons/icon";
 
 import { BottomSheet } from "@/components/ui/sheet";
 import { Collapse } from "@/components/ui/collapse";
 import { SectionLabel } from "@/components/ui/section-label";
-import { WalkyIcon } from "@/components/walky-icon";
+import { WalkyIcon, WalkyOffIcon } from "@/components/walky-icon";
 import { ActionRow, DestructiveActionRow, RenameView } from "@/components/action-sheet-rows";
+import { shortcutTarget, type ShortcutTarget } from "@/lib/shortcuts/target";
+import { TrickMenuGroups } from "@/components/trick-menu-group";
+import type { TricksStore } from "@/lib/tricks/store";
 import { HostChip } from "@/components/host-chip";
 import { useHostWriteBlock, useCrew } from "@/components/crew-provider";
 import { useActionEcho } from "@/hooks/use-action-echo";
@@ -19,6 +23,8 @@ import { branchOffOffered } from "@/lib/branch-off";
 import { FORK_REPORT_ON } from "@/lib/fork-shape";
 import { setStatus } from "@/lib/status";
 import { stampTopology } from "@/lib/poll-intent";
+import { CrossfadeText } from "@/components/ui/crossfade-text";
+import { paneRowKey } from "@/lib/hosts";
 import { paneName } from "@/lib/pane-name";
 import { dropPin, pinMatcher, setPinned, usePins } from "@/lib/pins";
 import type { PaneView } from "@/lib/pane-view";
@@ -108,6 +114,12 @@ interface PaneActionsSheetProps {
    */
   openInRename?: boolean;
   /**
+   * Open with the Close row already armed ("Tap again to close"), so one more tap closes. The Actions
+   * palette's Close pane (ADR 0165) opens the menu this way: the confirm a person sees is this sheet's
+   * own, and nothing closes without a tap on it. Read when the sheet opens, like {@link openInRename}.
+   */
+  armCloseOnOpen?: boolean;
+  /**
    * WHICH BODY THE PANE DRAWS, and the one place that value is written (ADR 0071's shape).
    *
    * Absent is the gate, as it is for find, history and zen: the pane view always passes it since
@@ -186,6 +198,35 @@ interface PaneActionsSheetProps {
    * closes (durable-simple, 2026-10-13).
    */
   conversation?: boolean;
+  /**
+   * AGENT VIEWS, the session's third body (components/agent-view-screen.tsx, hooks/use-agent-view-pane.ts).
+   * Absent on a pane that has none (a shell, a durable conversation, a bridge without agent views, no
+   * trick that offers one): the sheet is byte-identical to before.
+   *
+   * With a view on, the body switch row above becomes the way back: while the view shows it opens the
+   * standing body (Chat or Terminal) for this session and leaves the view on, and while that body shows a
+   * "<name> view" row returns. One switch row per trick that offers a view, labelled with the trick's
+   * name; at most one is on, and the bridge's answer is what they show. `onSwitch` is a write, absent
+   * where nothing may write, and then no switch row is drawn.
+   */
+  agentViews?: {
+    /** One per trick that offers a view: its id, its name cut for the row, and whether its view is on. */
+    rows: readonly { readonly trick: string; readonly label: string; readonly on: boolean }[];
+    /** The name of the view that is on, cut for the row; undefined with none on. */
+    label: string | undefined;
+    on: boolean;
+    /** The view is on screen. */
+    showing: boolean;
+    onShow: () => void;
+    onSwitch?: (trick: string, on: boolean) => Promise<string | null>;
+  };
+  /** The tricks store the trick groups read, for a test or the playground. Absent: the app's own. */
+  tricksStore?: TricksStore;
+  /** The button the sheet was opened from, when a tap on it opened it: on a wide window the sheet is then
+   *  a menu beside it (ui/sheet.tsx `anchor`). Absent for a hold, the Actions palette or a shortcut. */
+  anchor?: RefObject<HTMLElement | null>;
+  /** The menu was opened by the Pane menu key: beside its button, the first row takes the focus (ui/sheet.tsx `focusFirstRow`). */
+  focusFirstRow?: boolean;
 }
 
 const NO_HERD: readonly AgentView[] = [];
@@ -203,6 +244,34 @@ type Mode = "actions" | "rename";
 // two stay identical. The label is user text rendered only into an <input> value / text node — never
 // markup — so it stays within the pane-output XSS boundary. Both actions are writes, so under
 // read-only they're replaced by a note.
+/** The icon of a row of this sheet. */
+
+/**
+ * Pin or unpin a pane on this device, the Pin to top row's act: the pin store's write, then the answer,
+ * either the caller's (the dashboard moves the row and shows it) or a toast. The Actions palette's
+ * `pin_pane` runs the same function from the pane view (ADR 0165).
+ */
+export function togglePanePin(input: {
+  pane: AgentView;
+  pinned: boolean;
+  herd: readonly AgentView[];
+  onPinChange?: ((pane: AgentView, pinned: boolean) => void) | undefined;
+}): void {
+  const next = !input.pinned;
+  setPinned(input.pane, next, input.herd);
+  if (input.onPinChange) input.onPinChange(input.pane, next);
+  else setStatus(next ? t("paneActions.pin.done") : t("paneActions.unpin.done"), "success");
+}
+
+/**
+ * Where the body switch row takes the operator: the other body, or, while an agent view shows, the
+ * standing body itself (the way back from the view, which leaves it on).
+ */
+function bodyRowTarget(paneView: PaneView, viewShowing: boolean): PaneView {
+  if (viewShowing) return paneView;
+  return paneView === "chat" ? "terminal" : "chat";
+}
+
 export function PaneActionsSheet({
   open,
   onClose,
@@ -221,6 +290,7 @@ export function PaneActionsSheet({
   onZoom,
   onMessages,
   openInRename = false,
+  armCloseOnOpen = false,
   onZen,
   onDiff,
   onAnnotate,
@@ -234,12 +304,18 @@ export function PaneActionsSheet({
   onPinChange,
   onBranchOff,
   conversation = false,
+  agentViews,
+  tricksStore: trickStore,
+  anchor,
+  focusFirstRow,
 }: PaneActionsSheetProps) {
   useLocale();
   // Whether this pane is pinned on this device, read live from the store so the row's word is right
   // on every door (lib/pins.ts).
   const pins = usePins();
   const pinned = pane !== null && pinMatcher(pins)(pane);
+  // A session that turned its walky talky off (M89): the Messages row says so.
+  const walkyOff = pane?.walkyOff === true;
   const [mode, setMode] = useState<Mode>("actions");
   // FORK: the "More" fold. It lives only as long as this opening of the sheet: every open starts
   // folded (the effect below resets it with the mode), so last week's expansion is never handed back.
@@ -255,7 +331,7 @@ export function PaneActionsSheet({
   // success branch closes the sheet — and that is correct: the pane VANISHING is the outcome, and a
   // success `setStatus` on top of it would announce a fact the screen is already making.
   const closeEcho = useActionEcho();
-  const { pending, confirm, reset } = usePendingConfirm();
+  const { pending, confirm, reset, arm } = usePendingConfirm();
   const inputRef = useRef<HTMLInputElement>(null);
   // Rename and close are writes, and both are §10.3 writes to a specific machine — the PANE's, read
   // off the row rather than from the ambient scope, because a pane's host is the only thing that
@@ -300,6 +376,7 @@ export function PaneActionsSheet({
     if (!open) return;
     setLabel(pane?.paneLabel ?? "");
     reset();
+    if (armCloseOnOpen && pane && canClose.capable) arm(pane.paneId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, pane?.paneId]);
 
@@ -399,11 +476,8 @@ export function PaneActionsSheet({
    */
   function togglePin() {
     if (!pane) return;
-    const next = !pinned;
     onClose();
-    setPinned(pane, next, herd);
-    if (onPinChange) onPinChange(pane, next);
-    else setStatus(next ? t("paneActions.pin.done") : t("paneActions.unpin.done"), "success");
+    togglePanePin({ pane, pinned, herd, onPinChange });
   }
 
   const confirming = !!pane && pending === pane.paneId;
@@ -463,6 +537,8 @@ export function PaneActionsSheet({
     <BottomSheet
       open={open}
       onClose={onClose}
+      anchor={anchor}
+      focusFirstRow={focusFirstRow}
       title={
         pane ? (
           // Every row below acts on THIS pane on THIS machine — rename, close, focus — so the
@@ -477,7 +553,7 @@ export function PaneActionsSheet({
           // acting on the wrong one.
           <span className="flex min-w-0 items-center gap-1.5">
             <span data-slot="pane-actions-title-name" className="min-w-0 truncate">
-              {paneName(pane)}
+              <CrossfadeText text={paneName(pane)} identity={paneRowKey(pane)} />
             </span>
             <HostChip host={pane.host} variant="target" />
           </span>
@@ -506,6 +582,7 @@ export function PaneActionsSheet({
                 <ReadTile
                   icon={<Search className="size-4 shrink-0 text-muted-foreground" />}
                   label={t("chat.find.label")}
+                  target={shortcutTarget("find")}
                   onClick={closeThen(onFind)}
                 />
               )}
@@ -533,15 +610,24 @@ export function PaneActionsSheet({
               {paneView !== undefined && onPaneViewChange && (
                 <ActionRow
                   icon={
-                    paneView === "chat" ? (
+                    bodyRowTarget(paneView, agentViews?.showing === true) === "terminal" ? (
                       <SquareTerminal className="size-4 shrink-0 text-muted-foreground" />
                     ) : (
                       <MessagesSquare className="size-4 shrink-0 text-muted-foreground" />
                     )
                   }
-                  label={t(paneView === "chat" ? "chat.mode.terminal" : "chat.mode.chat")}
+                  label={t(bodyRowTarget(paneView, agentViews?.showing === true) === "terminal" ? "chat.mode.terminal" : "chat.mode.chat")}
+                  target={shortcutTarget("toggle_chat_terminal")}
                   hint={paneViewNote}
-                  onClick={closeThen(() => onPaneViewChange(paneView === "chat" ? "terminal" : "chat"))}
+                  onClick={closeThen(() => onPaneViewChange(bodyRowTarget(paneView, agentViews?.showing === true)))}
+                />
+              )}
+              {/* Back to the agent view, while Chat or the terminal stands in for it (upstream 1.29). */}
+              {agentViews !== undefined && agentViews.on && !agentViews.showing && agentViews.label !== undefined && (
+                <ActionRow
+                  icon={<Icon name="view-preview" className="size-4 shrink-0 text-muted-foreground" />}
+                  label={t("view.back", { name: agentViews.label })}
+                  onClick={closeThen(agentViews.onShow)}
                 />
               )}
               {onSettings && (
@@ -585,8 +671,9 @@ export function PaneActionsSheet({
                   and what it sent them. Things to read, so it leads the group that holds them. */}
               {onMessages && (
                 <ActionRow
-                  icon={<WalkyIcon className="size-4 shrink-0 text-muted-foreground" />}
-                  label={t("walky.sheet.row")}
+                  // A session that turned its walky talky off (upstream M89) wears the struck radio, and the row says so.
+                  icon={walkyOff ? <WalkyOffIcon className="size-4 shrink-0 text-muted-foreground" /> : <WalkyIcon className="size-4 shrink-0 text-muted-foreground" />}
+                  label={t(walkyOff ? "walky.off.row" : "walky.sheet.row")}
                   onClick={closeThen(onMessages)}
                 />
               )}
@@ -740,6 +827,19 @@ export function PaneActionsSheet({
           placeholder={t("paneActions.rename.placeholder")}
         />
       )}
+      {/* THE TRICKS' GROUPS (the menu place, contract 2), after Collie's rows and Close, one per trick in
+          a frame of its own under "From the trick <name>": a trick's rows, and its agent view switch. The
+          rows freeze when the sheet opens. Agent sessions only; trick rows only where this device may
+          write. */}
+      {mode === "actions" && (
+        <TrickMenuGroups
+          open={open}
+          pane={pane}
+          canWrite={!readOnly && !savedCopy}
+          {...(trickStore === undefined ? {} : { store: trickStore })}
+          {...(agentViews === undefined ? {} : { views: agentViews.onSwitch === undefined ? { rows: agentViews.rows } : { rows: agentViews.rows, onSwitch: agentViews.onSwitch } })}
+        />
+      )}
     </BottomSheet>
   );
 }
@@ -761,11 +861,13 @@ function ReadTiles({ label, children }: { label: string; children: ReactNode }) 
   );
 }
 
-function ReadTile({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
+function ReadTile({ icon, label, onClick, target }: { icon: ReactNode; label: string; onClick: () => void; target?: ShortcutTarget }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      // The key an action has on a keyboard wears its hint on the tile (upstream 1.30's shortcuts).
+      {...target}
       className="flex min-h-11 flex-col items-center justify-center gap-1 rounded-lg bg-muted/60 px-2 py-2.5 text-center text-xs font-medium leading-tight transition-colors hover:bg-accent active:bg-muted"
     >
       {icon}

@@ -14,10 +14,10 @@
 // from nothing but the rows.
 
 import { displayWidth, widePieces } from "../text-width";
-import { anyListRow, insideList, listedBottom, openListUnder } from "./command-list";
+import { anyListRow, edgeRunListRow, insideList, listedBottom, openListUnder } from "./command-list";
 import { popupUnder } from "./popup";
 import { readAboveNotice } from "./notice";
-import type { FrameAnchor, Profile } from "./profile";
+import type { FrameAnchor, Profile, SecretMask } from "./profile";
 
 /** The profile block this module reads. */
 export type IdleProfile = Profile["idle"];
@@ -27,6 +27,8 @@ export interface FrameRun {
   readonly text: string;
   /** The run's foreground colour; absent for the terminal's default ink (`idle.frame.underPainted`). */
   readonly fg?: string | undefined;
+  /** The run's background colour; absent for the terminal's default (`commandList.pointerFill`). */
+  readonly bg?: string | undefined;
   readonly bold?: boolean;
   readonly dim?: boolean;
   readonly italic?: boolean;
@@ -92,9 +94,12 @@ export interface Frame {
    */
   readonly ownPrompt?: { readonly row: number; readonly end: number };
   /**
-   * The box stands at the height where its layout scrolls (`idle.frame.scroll`): it shows at least
-   * `scroll.rows` draft rows, so the head of the draft may be out of view and `interior.text` is only
-   * the tail. Absent on a box that shows its whole draft, and on every layout that does not scroll.
+   * The box may hide the head of its draft above its view (`idle.frame.scroll`), so `interior.text` is
+   * only the tail and never the whole draft ({@link wholeDraft}). Set in one of two ways: a box whose
+   * prompt row is in view shows at least `scroll.rows` non-blank draft rows, or a box whose prompt row
+   * scrolled out carries the layout's `scroll.marker` as its top edge's label ({@link pastPrompt}: there
+   * text is always hidden, so the box is never empty). Absent on a box that shows its whole draft, and
+   * on every layout that does not scroll.
    */
   readonly scrolled?: true;
   /**
@@ -108,6 +113,11 @@ export interface Frame {
   readonly submit?: readonly string[];
   /** The layout's `newlineSubmits`: a line break typed here submits the box. */
   readonly newlineSubmits?: true;
+  /**
+   * The layout's `secret`: this box is a sign-in field, and what is typed there is a secret
+   * (profile.ts {@link FrameLayout.secret}). `mask` says how the field hides it, when it does.
+   */
+  readonly secret?: { readonly mask?: SecretMask; readonly tail?: true; readonly wrap?: true };
 }
 
 /** A row under the bottom edge that a named footer row of the profile matches. */
@@ -154,8 +164,10 @@ interface Compiled {
   readonly hint: ReadonlySet<string> | null;
   /** The placeholder's colours (`idle.placeholders.fg`); null for a profile that names none. */
   readonly placeholderFg: ReadonlySet<string> | null;
-  /** The placeholder's shapes (`idle.placeholders.patterns`); empty for a profile that names none. */
+  /** The placeholder's shapes (`idle.placeholders.patterns` and the layout's own); empty when neither names one. */
   readonly placeholderPatterns: readonly RegExp[];
+  /** The sign-in field's label row (`idle.frame.secret.lead`), or null. */
+  readonly secretLead: RegExp | null;
 }
 
 const compiledByIdle = new WeakMap<IdleProfile, Compiled>();
@@ -193,7 +205,9 @@ function compile(idle: IdleProfile): Compiled {
     },
     hint: idle.inlineHint === undefined ? null : new Set(idle.inlineHint.fg),
     placeholderFg: idle.placeholders.fg === undefined ? null : new Set(idle.placeholders.fg),
-    placeholderPatterns: (idle.placeholders.patterns ?? []).map((source) => new RegExp(source, "u")),
+    // The profile's shapes hold for every layout; a layout's own (`idle.frame.placeholderPatterns`) for it alone.
+    placeholderPatterns: [...(idle.placeholders.patterns ?? []), ...(idle.frame.placeholderPatterns ?? [])].map((source) => new RegExp(source, "u")),
+    secretLead: idle.frame.secret?.lead === undefined ? null : new RegExp(idle.frame.secret.lead, "u"),
   };
   compiledByIdle.set(idle, compiled);
   return compiled;
@@ -213,6 +227,44 @@ export function rowText(row: FrameRow): string {
 
 function isBlank(text: string): boolean {
   return text.trim().length === 0;
+}
+
+/**
+ * The one foreground that every visible character of `row` between offsets `start` and `end` wears, or
+ * null when there is none: a character in the terminal's default ink, two colours, or nothing visible.
+ */
+export function spanInk(row: FrameRow, start: number, end: number): string | null {
+  let ink: string | null = null;
+  let from = 0;
+  for (const run of row.segments) {
+    const to = from + run.text.length;
+    const part = run.text.slice(Math.max(0, start - from), Math.max(0, end - from));
+    from = to;
+    if (part.trim().length === 0) continue;
+    if (run.fg === undefined || (ink !== null && run.fg !== ink)) return null;
+    ink = run.fg;
+  }
+  return ink;
+}
+
+/** Box-drawing glyphs a layout puts at the sides of its rows; a row of them and blanks holds no draft. */
+const SIDE_GLYPHS = /[│┃║▐▌]/gu;
+
+/**
+ * The colour of the box's text (issue 854): the one foreground covering every visible character of it,
+ * when the text stands on the prompt row alone. Null for an empty box, a text over more rows, a text
+ * in the default ink or in two colours. A suggestion is one row in one theme colour; the receipt says
+ * which, and the Send Protocol keeps the colour of a suggestion its probe proved.
+ */
+export function boxInk(rows: readonly FrameRow[], frame: Frame): string | null {
+  const { first, prompt, last, text } = frame.interior;
+  if (text.length === 0 || rows[prompt] === undefined) return null;
+  for (let j = first; j <= last; j++) {
+    if (j !== prompt && rows[j] !== undefined && !isBlank(rowText(rows[j]!).replace(SIDE_GLYPHS, ""))) return null;
+  }
+  const line = rowText(rows[prompt]!);
+  const at = line.lastIndexOf(text);
+  return at < 0 ? null : spanInk(rows[prompt]!, at, at + text.length);
 }
 
 /** Unstyled rows for a caller that holds only text. */
@@ -722,7 +774,7 @@ export function frameAt(rows: readonly FrameRow[], bottom: number, idle: IdlePro
   }
   if (i < 0) return null;
   const promptMatch = anchored(texts[i]!, c.prompt);
-  if (promptMatch === null) return null;
+  if (promptMatch === null) return scrolledFrameAt(rows, texts, i, bottom, span, idle);
   const prompt = i;
   i--;
   let top: number;
@@ -794,6 +846,59 @@ export function frameAt(rows: readonly FrameRow[], bottom: number, idle: IdlePro
 }
 
 /**
+ * A box scrolled so far its prompt row is out of view: the top edge's label is the layout's `scroll.marker`.
+ * Its rows in view are only the tail of the draft, blank or not; the head stands above them. It is found
+ * only where the box with its prompt row would be (the same bottom edge, at most `maxTailRows` over the
+ * screen's end, the same walk of the rows under it); the Surface drops it where a dialog cue stands on
+ * the screen without it (fold.ts `surfaceOfScreen`), so a transcript echo over a dialog makes no box.
+ */
+function scrolledFrameAt(rows: readonly FrameRow[], texts: readonly string[], top: number, bottom: number, span: string | null, idle: IdleProfile): Frame | null {
+  const marker = idle.frame.scroll?.marker;
+  if (marker === undefined || top + 1 >= bottom) return null;
+  const c = compile(idle);
+  const topMatch = spansBox(texts[top]!, span, c.top) ? anchored(texts[top]!, c.top) : null;
+  const label = topMatch?.groups?.label?.trim() ?? "";
+  if (!new RegExp(marker, "u").test(label)) return null;
+  const pieces: DraftPiece[] = [];
+  for (let j = top + 1; j < bottom; j++) {
+    const piece = trimmedPiece(j, texts[j]!, 0, texts[j]!.length);
+    if (piece !== null) pieces.push(piece);
+  }
+  let end = texts.length;
+  while (end > bottom + 1 && isBlank(texts[end - 1]!)) end--;
+  const { status, footer, named } = walkBelowNamed(texts, bottom, end, idle, c.footerRows);
+  return {
+    top,
+    bottom,
+    label,
+    interior: { first: top + 1, prompt: top + 1, last: bottom - 1, text: draftText(rows, texts, pieces, c.hint) },
+    placeholder: false,
+    volatile: { above: bandAbove(texts, top, idle), status, footer, named },
+    anchorsHit: ["top", "label", "bottom"],
+    scrolled: true,
+  };
+}
+
+/**
+ * Whether the frame is a box scrolled past its prompt row ({@link scrolledFrameAt}): its top edge carries
+ * the layout's `scroll.marker`, and no prompt row is in view. Text always stands above such a view.
+ */
+export function pastPrompt(frame: Frame): boolean {
+  return frame.scrolled === true && !frame.anchorsHit.includes("prompt");
+}
+
+/**
+ * The whole draft a frame shows: its text, "" for an empty box or one that shows the placeholder. Null
+ * when the frame cannot show the whole draft: a box at its scroll height ({@link Frame.scrolled}) shows
+ * only a tail. Every reader that takes the box's text as the draft (to show it, restore it, take it
+ * back, or compare it with a whole text) reads it here, so a tail is never taken for the draft.
+ */
+export function wholeDraft(frame: Frame): string | null {
+  if (frame.scrolled === true) return null;
+  return frame.placeholder ? "" : frame.interior.text;
+}
+
+/**
  * The volatile band above a box whose top edge is `top`: up to `volatile.above.maxRows` rows, counted up
  * from the first row of a notice the profile names over the box (`idle.notices`) when one stands there,
  * so the notice's own rows never fill the band and a dialog drawn above it is still read.
@@ -860,7 +965,14 @@ function interiorFrameAt(rows: readonly FrameRow[], bottom: number, idle: IdlePr
   let top = last;
   if (c.interior.rows !== null) {
     let stop = -1;
+    const list = idle.volatile.below.commandList;
     while (top >= 0 && bottom - top <= budget && c.interior.rows.test(texts[top]!.trimEnd())) {
+      // A command list drawn in the box's own edge run (`commandList.inEdgeRun`) stands over the top
+      // edge: its lowest entry ends the box, and the row under it must be the top edge.
+      if (top < last && edgeRunListRow(texts[top]!, list)) {
+        stop = top + 1;
+        break;
+      }
       // A row that is the top edge and cannot be a prompt row ends the box: a draft's indented rows
       // above it are the transcript's.
       if (anchored(texts[top]!, c.top) !== null && (isBlank(texts[top]!) ? !c.prompt.pattern.test("") : anchored(texts[top]!, c.prompt) === null)) {
@@ -892,12 +1004,20 @@ function interiorFrameAt(rows: readonly FrameRow[], bottom: number, idle: IdlePr
     }
   }
   if (prompt < 0 || promptMatch === null) return null;
+  // A sign-in field (`secret`): its label, when it stands over the field, is the row right over the
+  // prompt row, and only the prompt row and the rows under it hold what was typed. The rows above
+  // are the agent's own words (a login address, the steps), never the draft.
+  const secret = idle.frame.secret;
+  if (secret?.lead !== undefined && (prompt - 1 <= top || c.secretLead === null || !c.secretLead.test(texts[prompt - 1]!.trimEnd()))) return null;
 
   const hole = promptMatch.groups?.draft;
   const holeStart = promptMatch.indices?.groups?.draft?.[0] ?? texts[prompt]!.length;
   const pieces: DraftPiece[] = [];
-  for (let j = top + 1; j <= last; j++) {
+  for (let j = secret === undefined ? top + 1 : prompt; j <= last; j++) {
     const piece = j === prompt ? trimmedPiece(j, texts[j]!, holeStart, keptBorder(texts[j]!, promptMatch) ?? holeStart + (hole ?? "").length) : interiorPiece(j, texts[j]!, c.interior.continuation);
+    // A sign-in field that wraps (`secret.wrap`) holds only its own rows under the prompt row: any
+    // other row there is not this screen, and no box is the safe read.
+    if (piece === null && j > prompt && secret?.wrap === true && !isBlank(texts[j]!)) return null;
     if (piece !== null) pieces.push(piece);
   }
   const text = draftText(rows, texts, pieces, c.hint);
@@ -930,6 +1050,26 @@ function interiorFrameAt(rows: readonly FrameRow[], bottom: number, idle: IdlePr
   const hinted = hint === null ? frame : { ...frame, hint };
   // The layout's own prompt glyph (`ownPrompt`): only on a box whose every row the profile's `rows` named.
   return idle.frame.ownPrompt === true && c.interior.rows !== null ? { ...hinted, ownPrompt: { row: prompt, end: holeStart } } : hinted;
+}
+
+const compiledDialogRows = new WeakMap<IdleProfile, readonly RegExp[]>();
+
+/**
+ * Whether a row of the screen matches one of the profile's `idle.dialogRows`: a dialog Collie does not
+ * read holds the keys. The caller asks only of a screen with no box. False for a profile with none.
+ */
+export function dialogRowShown(rows: readonly FrameRow[], idle: IdleProfile): boolean {
+  const sources = idle.dialogRows;
+  if (sources === undefined || sources.length === 0) return false;
+  let patterns = compiledDialogRows.get(idle);
+  if (patterns === undefined) {
+    patterns = sources.map((source) => new RegExp(source, "u"));
+    compiledDialogRows.set(idle, patterns);
+  }
+  return rows.some((row) => {
+    const text = rowText(row).trim();
+    return text.length > 0 && patterns.some((pattern) => pattern.test(text));
+  });
 }
 
 const compiledOverlays = new WeakMap<IdleProfile, readonly RegExp[]>();
@@ -984,10 +1124,17 @@ export function overlayInRows(rows: readonly FrameRow[], indices: readonly numbe
  * blank top edge sits straight over the prompt row, and two blank rows in a row end the box.
  */
 export function findInputFrame(rows: readonly FrameRow[], idle: IdleProfile): Frame | null {
+  const alternates = idle.frameAlternates === undefined ? [] : alternatesOf(idle);
+  // A layout that `precedes` the main one is the narrower shape of a screen the main one also reads.
+  for (const alternate of alternates) {
+    if (alternate.frame.precedes !== true) continue;
+    const hit = findLayout(rows, alternate);
+    if (hit !== null) return answerBox(atScroll(rows, hit, alternate), alternate);
+  }
   const found = findLayout(rows, idle);
   if (found !== null) return answerBox(atScroll(rows, found, idle), idle);
-  if (idle.frameAlternates === undefined) return null;
-  for (const alternate of alternatesOf(idle)) {
+  for (const alternate of alternates) {
+    if (alternate.frame.precedes === true) continue;
     const hit = findLayout(rows, alternate);
     if (hit !== null) return answerBox(atScroll(rows, hit, alternate), alternate);
   }
@@ -997,20 +1144,26 @@ export function findInputFrame(rows: readonly FrameRow[], idle: IdleProfile): Fr
 /** A {@link Frame} while {@link answerBox} adds its layout's answer fields. */
 type FrameDraft = { -readonly [K in keyof Frame]: Frame[K] };
 
-/** The frame with what its layout says a box that answers a question takes (`answers`, `submit`, `newlineSubmits`). */
+/** The frame with what its layout says a box that answers a question takes (`answers`, `submit`, `newlineSubmits`, `secret`). */
 function answerBox(frame: Frame, idle: IdleProfile): Frame {
-  const { answers, submit, newlineSubmits } = idle.frame;
-  if (answers === undefined && submit === undefined && newlineSubmits === undefined) return frame;
+  const { answers, submit, newlineSubmits, secret } = idle.frame;
+  if (answers === undefined && submit === undefined && newlineSubmits === undefined && secret === undefined) return frame;
   const boxed: FrameDraft = { ...frame };
   if (answers === true) boxed.answers = answers;
   if (submit !== undefined) boxed.submit = submit;
   if (newlineSubmits === true) boxed.newlineSubmits = newlineSubmits;
+  if (secret !== undefined) {
+    const { lead: _lead, ...drawn } = secret;
+    boxed.secret = drawn;
+  }
   return boxed;
 }
 
 /**
  * The frame marked {@link Frame.scrolled} when its layout scrolls and it shows at least the layout's
- * scroll height in draft rows: the non-blank rows from the prompt row down to the interior's last row.
+ * scroll height in draft rows (`scroll.rows`): the non-blank rows from the prompt row down to the
+ * interior's last row. A frame {@link scrolledFrameAt} found is marked already; `scroll.marker` alone
+ * decides it, never this count.
  */
 function atScroll(rows: readonly FrameRow[], frame: Frame, idle: IdleProfile): Frame {
   const scroll = idle.frame.scroll;

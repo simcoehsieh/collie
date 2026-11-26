@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { describe, expect, test } from "vitest";
 
 import {
@@ -10,6 +13,7 @@ import {
   localisedTitle,
   notificationPath,
   tagFor,
+  pushOptions,
 } from "@/lib/push-decision";
 import { scopeSearch } from "@/lib/scope";
 
@@ -359,6 +363,19 @@ describe("notificationPath — where a tap lands", () => {
     expect(notificationPath({ target: "machine", host: "box2" })).toBe("/machines");
   });
 
+  // A `now` Decision (bridge/hill/push.ts) opens the Hill at its card, unscoped: the Hill is the lead's.
+  test("a Decision push opens the Hill at its card; an id of another shape opens the Hill", () => {
+    expect(notificationPath({ target: "hill", decision: "dc_aaaaaaaaaaaa", host: "box2" })).toBe("/hill#dc_aaaaaaaaaaaa");
+    expect(notificationPath({ target: "hill", decision: "../settings" })).toBe("/hill");
+    expect(notificationPath({ target: "hill" })).toBe("/hill");
+  });
+
+  test("a Decision push is shown with its id, and a visible tab stands in for it as for an agent", () => {
+    const payload = { title: "Ship 1.28.1 now?", body: "It moves the pill.", tag: "collie:hill:dc_aaaaaaaaaaaa", data: { target: "hill", decision: "dc_aaaaaaaaaaaa" } };
+    expect(decidePush(payload, false)).toMatchObject({ kind: "show", title: "Ship 1.28.1 now?", tag: "collie:hill:dc_aaaaaaaaaaaa", target: "hill", decision: "dc_aaaaaaaaaaaa" });
+    expect(decidePush(payload, true)).toEqual({ kind: "suppress" });
+  });
+
   test("update push opens updates, unscoped", () => {
     expect(notificationPath({ target: "settings", host: "box2" })).toBe("/settings/updates");
   });
@@ -503,5 +520,62 @@ describe("decidePush — a clear that names several slots", () => {
     expect(shown).toMatchObject({ kind: "show", tag: tags[0], title: ALL_CLEAR_TITLE, renotify: false, close: [tags[1]] });
     // One slot: the replacement exactly as before, with no `close`.
     expect("close" in decidePush({ type: "clear", tag: tags[0] }, false, true)).toBe(false);
+  });
+});
+
+// The bridge skips a clear once a phone's daily budget of silent pushes is spent (bridge/push.ts, rule
+// 4), and counts on the slot's next render to replace the notification the clear would have closed.
+// That holds because a render and a clear of one slot resolve the same tag here, and the worker shows
+// a render on that tag, which replaces the notification already on it (Notifications API, `tag`).
+describe("decidePush — a render replaces what a skipped clear left", () => {
+  test("a render lands on the very slot its clear names, for a pane on this machine, a session and a member", () => {
+    for (const tag of ["collie:herd:w1:p1", "collie:herd:work:w1:p1", "collie:herd@laptop:w1:p1", "collie:herd"]) {
+      const clear = decidePush({ type: "clear", tag }, false);
+      const render = decidePush({ title: "claude needs you", tag, renotify: true, data: { paneId: "w1:p1" } }, false);
+      expect(clear).toMatchObject({ kind: "clear", tag });
+      expect(render).toMatchObject({ kind: "show", tag });
+    }
+  });
+
+  test("the worker shows a render on the decided tag, so it replaces the notification on that slot", () => {
+    // The tag rides `pushOptions` (tested below), and the worker shows exactly what it builds.
+    const sw = readFileSync(resolve(import.meta.dirname, "../sw.ts"), "utf8");
+    expect(sw).toContain("await self.registration.showNotification(decision.title, pushOptions(decision, { icon: ICON, badge: BADGE }, look?.picture ?? null));");
+    expect(pushOptions({ kind: "show", title: "t", body: "", tag: "collie:herd:w1:p1", renotify: true }, { icon: "i", badge: "b" }, null).tag).toBe("collie:herd:w1:p1");
+  });
+});
+
+// THE PUSH'S PICTURE (issue 811, ADR 0160): the service worker puts the page's square copy of the pane's
+// project picture in the icon, sets no `image`, and keeps Collie's badge. With none, the icon is the mark.
+describe("pushOptions", () => {
+  const show = { kind: "show" as const, title: "Done", body: "Claude finished", tag: "collie:w1:p1", paneId: "w1:p1", host: "laptop", renotify: true };
+  const art = { icon: "/notification-icon-192x192.png", badge: "/badge-96x96.png" };
+
+  test("a found picture is the icon, the badge stays Collie's, and no `image` is set", () => {
+    const options = pushOptions(show, art, "data:image/png;base64,AAAA");
+    expect([options.icon, options.badge]).toEqual(["data:image/png;base64,AAAA", art.badge]);
+    expect("image" in options).toBe(false);
+    expect(options.data).toEqual({ paneId: "w1:p1", session: undefined, host: "laptop", target: undefined, machine: undefined, decision: undefined });
+    expect([options.tag, options.renotify, options.body]).toEqual(["collie:w1:p1", true, "Claude finished"]);
+  });
+
+  test("with no picture the icon is the Collie mark, and still no `image`", () => {
+    const options = pushOptions(show, art, null);
+    expect([options.icon, options.badge]).toEqual([art.icon, art.badge]);
+    expect("image" in options).toBe(false);
+  });
+
+  test("the service worker keeps the verdict of a push about a pane, with its own build, after it shows it", () => {
+    const sw = readFileSync(resolve(import.meta.dirname, "../sw.ts"), "utf8");
+    const shown = sw.indexOf("await self.registration.showNotification(decision.title, pushOptions(");
+    const kept = sw.indexOf("await keepPushPictureTrace(self.caches, self.location.origin, MOUNT, { verdict: look.verdict, machine, at: Date.now(), workerBuild: BUILD.id });");
+    expect(shown).toBeGreaterThan(0);
+    expect(kept).toBeGreaterThan(shown);
+    expect(sw).toContain('const machine = decision.host === undefined || decision.host === "" ? "lead" : "member";');
+  });
+
+  test("the service worker shows a push with these options and the picture it found", () => {
+    const sw = readFileSync(resolve(import.meta.dirname, "../sw.ts"), "utf8");
+    expect(sw).toContain("await self.registration.showNotification(decision.title, pushOptions(decision, { icon: ICON, badge: BADGE }, look?.picture ?? null));");
   });
 });

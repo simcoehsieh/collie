@@ -7,7 +7,7 @@ import { ROOT_ROUTE_ID, type HomeData } from "@/lib/loaders";
 import type { UpdateInfo } from "@/lib/types";
 import { withHeaderHost } from "@/test/header-host";
 import { SettingsRoute } from "./settings";
-import { SettingsAppearanceRoute, SettingsSystemRoute } from "./settings-sections";
+import { SettingsChatRoute } from "./settings-sections";
 
 // FORK — THE 1.27 MERGE'S SETTINGS SHAPES (2026-11-08; lib/fork-shape.ts).
 //
@@ -105,30 +105,14 @@ describe("FORK: the Settings index keeps its order (MAINTAINER_MANAGED_UPDATES)"
     expect(rowTitles()[0]).toContain("Updates");
   });
 
-  it("draws no Updates row on the index, leads with Appearance, and System still names Updates", async () => {
+  it("puts Updates LAST on the index, with no dot, though a release is on offer", async () => {
+    // Since 1.30 (ADR 0170) Settings is eleven pages and there is no System page to hold Updates; this
+    // install keeps the row but at the end of the list, where nothing on it asks the operator to act.
     renderUnderRoot("/settings", <SettingsRoute />);
-    await screen.findByRole("button", { name: /^Appearance/ });
-    expect(screen.queryByRole("button", { name: /^Updates/ })).toBeNull();
-    expect(document.querySelector('[data-slot="update-dot"]')).toBeNull();
-    expect(rowTitles()[0]).toContain("Appearance");
-    expect(screen.getByRole("button", { name: /^System/ })).toHaveTextContent("Updates, devices, crew");
-  });
-
-  it("puts Updates first in System, with no dot", async () => {
-    renderUnderRoot("/settings/system", <SettingsSystemRoute />);
     const updates = await screen.findByRole("button", { name: /^Updates/ });
-    const devices = await screen.findByText("Paired devices");
-    // Updates comes before the paired devices in document order.
-    expect(updates.compareDocumentPosition(devices) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(updates.querySelector('[data-slot="update-dot"]')).toBeNull();
-    expect(updates).not.toHaveTextContent("1.28.0 available");
-  });
-
-  it("has no Updates row in System while the gate is off (the twin: it moved to the index)", async () => {
-    gates.managed = false;
-    renderUnderRoot("/settings/system", <SettingsSystemRoute />);
-    await screen.findByText("Paired devices");
-    expect(screen.queryByRole("button", { name: /^Updates/ })).toBeNull();
+    const rows = [...document.querySelectorAll('[data-slot="list-group"] > *')];
+    expect(rows.at(-1)?.contains(updates)).toBe(true);
+    expect(document.querySelector('[data-slot="update-dot"]')).toBeNull();
   });
 });
 
@@ -147,18 +131,18 @@ describe("FORK: the home gear carries no update dot (MAINTAINER_MANAGED_UPDATES)
   });
 });
 
-describe("FORK: Appearance draws no Zoom pill row (FORK_ZOOM_PILL_CHOICE_ON)", () => {
+describe("FORK: Chat and terminal draws no Zoom pill row (FORK_ZOOM_PILL_CHOICE_ON)", () => {
   it("draws the row while the gate is on (the twin)", async () => {
     gates.zoomPill = true;
-    renderUnderRoot("/settings/appearance", <SettingsAppearanceRoute />);
-    expect(await screen.findByText("Zoom pill")).toBeInTheDocument();
+    renderUnderRoot("/settings/chat", <SettingsChatRoute />);
+    expect(await screen.findByText("Zoom button on the Belt")).toBeInTheDocument();
   });
 
   it("draws no Zoom pill row with the gate off", async () => {
-    renderUnderRoot("/settings/appearance", <SettingsAppearanceRoute />);
+    renderUnderRoot("/settings/chat", <SettingsChatRoute />);
     // A row every build draws, so the page is known to have rendered.
-    expect(await screen.findByText("Hand")).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByText("Zoom pill")).toBeNull());
+    expect(await screen.findByText("Tool calls")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Zoom button on the Belt")).toBeNull());
     expect(screen.queryByRole("radiogroup", { name: "Zoom pill" })).toBeNull();
   });
 });

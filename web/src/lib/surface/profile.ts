@@ -161,6 +161,15 @@ export interface FooterRow {
   readonly name: string;
   /** A regular expression source, matched on the row with its trailing space cut. */
   readonly pattern: string;
+  /**
+   * True for a row the harness adds, drops or redraws on its own while the box keeps the keys
+   * (Claude Code's agents panel gains a row when a background agent starts or resumes, and loses it
+   * when one ends). The Send Protocol leaves such a row out of its count of the rows under the box,
+   * but only on a read whose frame walk accepted it inside the named footer run
+   * (`Frame.volatile.named`): a row that only looks like one, outside an accepted run, still counts.
+   * Optional.
+   */
+  readonly chrome?: true;
 }
 
 /**
@@ -220,6 +229,21 @@ export interface CommandListRows {
    * rows at hand finds no pointer on such a list, never a guessed one. Optional.
    */
   readonly pointerBold?: boolean;
+  /**
+   * The highlighted entry carries no pointer glyph: it is the one entry-shaped row whose command
+   * stands on a background other than the box's own fill (what the box's top edge row paints in the
+   * column where the command starts), and `pointer` then names the same shape as `entry`. Every other
+   * entry sits on that fill. A read with no styled rows at hand finds no pointer, and one with more
+   * than one entry off the fill finds no list. Never with `pointerBold`. Optional.
+   */
+  readonly pointerFill?: boolean;
+  /**
+   * The list is drawn in the box's own edge run, right over its top edge: its rows carry the box's
+   * edge glyph, so the interior walk (`idle.frame.walk`) ends at the list's lowest entry and the top
+   * edge is the row under it. A command is then pressed over such a list only when the list's pointer
+   * is read and rests on the typed command. Needs the side `above`. Optional.
+   */
+  readonly inEdgeRun?: boolean;
   /**
    * The harness paints a bracketed argument hint (` [<model-id>]`) after a complete command in
    * the box, in the bottom rule's colour, and takes it away the moment an argument is typed: it
@@ -363,9 +387,26 @@ export interface FrameLayout {
    * typed with newlines then reads as the box's own lines, not as a pointed list between two rules, when
    * no row of it is an option row or a key hint and no named command list stands in
    * the box (cues.ts `draftWrap`). Muse points with `›` and `⟩` in its dialogs and keeps `❯` for its
-   * prompt (#552). pi draws its menus with the same `❯` as its prompt, so it must not name this. Optional.
+   * prompt (#552). pi draws its menus with the same `❯` as its prompt, so it must not name this; it names
+   * `draftCaret`. Optional.
    */
   readonly draftLines?: boolean;
+  /**
+   * The narrower form of `draftLines`, for a profile whose dialogs may point with the prompt glyph: true
+   * when the box's editor draws its own cursor as one reverse-video cell in the draft. A draft typed with
+   * newlines then reads as the box's own lines only while its rows hold exactly one such cell, one cell
+   * wide, and no option row, key hint or named command list (cues.ts `draftWrap`). A list a dialog draws
+   * holds no text cursor among its rows, and a highlighted row is wider than one cell. A read with no
+   * styling has no cell, so it stays a list: the safe side. pi's editor draws the cell (pi-tui
+   * `renderFakeCursor`) and an extension may put `❯` in front of it (#722). Optional.
+   */
+  readonly draftCaret?: boolean;
+  /**
+   * More placeholder shapes (`idle.placeholders.patterns`, the same plain-read-only fallback) that hold
+   * for THIS layout alone. A profile with several layouts (`idle.frameAlternates`) whose hints differ
+   * names them here, so a hint of one box never reads a draft typed in another as empty. Optional.
+   */
+  readonly placeholderPatterns?: readonly string[];
   readonly maxDraftRows: number;
   /** How many rows above the last non-blank row the bottom edge may sit (the frame module's
    *  search bound, M56 spec 03): the tallest thing the harness draws under a live box. */
@@ -455,6 +496,57 @@ export interface FrameLayout {
    * an answer and a stray message. Optional.
    */
   readonly newlineSubmits?: true;
+  /**
+   * This shape of the box is a sign-in field: the agent asks for the code or the redirect address a
+   * login page shows, or for a key (Claude Code's `Paste code here if prompted >`, pi's `paste the
+   * authorization code / redirect URL here:`). What is typed there is a secret. The frame carries it
+   * ({@link Frame.secret}), the Surface names it (`field: "secret"`), the phone keeps no draft of it,
+   * and the bridge keeps no line of it. Only the prompt row and the rows under it are the draft: the
+   * rows above it are the agent's own words. Needs `answers` and `newlineSubmits`. Optional.
+   */
+  readonly secret?: SecretField;
+  /**
+   * In `idle.frameAlternates` only: this layout is tried before the main one. For a screen the main
+   * layout also reads as a box (pi draws its login panel between the rules of its editor), where the
+   * narrower shape must win. Optional.
+   */
+  readonly precedes?: true;
+}
+
+/** How a sign-in field is drawn ({@link FrameLayout.secret}). */
+export interface SecretField {
+  /**
+   * A regular expression source the row right over the prompt row must match: the field's own label,
+   * when the label stands above the field and not on its row. Optional.
+   */
+  readonly lead?: string;
+  /** How the field draws what is typed, when it hides it. Optional: without it the field shows the text. */
+  readonly mask?: SecretMask;
+  /**
+   * The field is one row that scrolls: a text longer than the row shows only its end (pi 1.3.0). The
+   * Send Protocol then takes the end of the text it typed, at least 16 characters of it, as the text.
+   * Optional.
+   */
+  readonly tail?: true;
+  /**
+   * The field wraps a text longer than the row under its label and never cuts it (Claude Code 2.1.325's
+   * first-run field). Its rows join with no space, and only the last row shows clear characters: at
+   * most `mask.clear`, fewer when the last row holds fewer. The Send Protocol then checks the joined
+   * rows by their length and that clear tail. Optional.
+   */
+  readonly wrap?: true;
+}
+
+/**
+ * A field that hides what is typed: each character as `glyph`, the last `clear` characters as typed
+ * (Claude Code 2.1.325: `***************ESTATE`). With `cut`, a text too long for the row ends in that
+ * glyph and shows no clear characters at all. The Send Protocol checks the shape against the text it
+ * typed: the length and the clear tail, or, on a cut row, that the row is full of the mask glyph.
+ */
+export interface SecretMask {
+  readonly glyph: string;
+  readonly clear: number;
+  readonly cut?: string;
 }
 
 /**
@@ -463,12 +555,29 @@ export interface FrameLayout {
  * cursor's rows in view: after typing, the LAST rows. A box read at that height may hold more text
  * above its first row, so the Send Protocol compares only the visible rows, against the end of the text
  * it typed, and empties such a box only when it knows how long the draft is.
+ *
+ * Two ways mark a box scrolled, each on its own: `rows` on a box whose prompt row is in view, and
+ * `marker` on one whose prompt row scrolled out. Claude Code 2.1.331 caps its box at a share of the
+ * pane's height, so no row count tells; its `rows` is `maxDraftRows` (a box the walk never reads that
+ * tall), and only its `marker` decides.
  */
 export interface FrameScroll {
   /** Which rows stay in view: `tail`, the last ones (the cursor's, at the end of a typed text). */
   readonly keeps: "tail";
-  /** The box's height in draft rows once it scrolls. A box that shows fewer rows shows the whole draft. */
+  /**
+   * The row count that marks a box with its prompt row in view as scrolled: a box that shows this many
+   * non-blank draft rows or more may hide text above them; one that shows fewer shows the whole draft.
+   * It decides nothing about a box whose prompt row is out of view (`marker`). A layout whose height
+   * no count tells sets it to `maxDraftRows`, so the count never decides there.
+   */
   readonly rows: number;
+  /**
+   * The top-edge label that marks a box as scrolled past its prompt row (Claude Code's `↑ 2 more`):
+   * where the walk up from the bottom edge meets an edge with this label and no prompt row, the rows
+   * between the edges are the visible tail of a longer draft. Such a box always hides text above its
+   * view, whatever the rows in view hold. Absent: a box with no prompt row is no box.
+   */
+  readonly marker?: string;
 }
 
 /** The ghost text after the cursor ({@link Profile.idle.inlineHint}). */
@@ -533,6 +642,16 @@ export interface Profile {
        */
       readonly anyText?: true;
       /**
+       * The empty box may show a suggestion in free words drawn in any style: the harness paints it in
+       * its theme's colour, which a profile cannot list (omp's prompt suggestion takes the `dim` colour
+       * of whichever of about a hundred themes is active, issue 854). So even a styled read cannot tell
+       * it from a typed draft, and the Send Protocol and Clear prove such a box by behaviour on every
+       * read: one probe character makes the whole text go (the box shows the probe alone), and one
+       * Backspace brings the same text back. A typed draft keeps its text when a character is typed,
+       * so it never passes. Optional.
+       */
+      readonly anyStyle?: true;
+      /**
        * False when a reverse-video cell on the first glyph of the hole is typed text, not a caret on a
        * ghost suggestion. Absent means the caret is skipped (a hole is still a placeholder when one
        * leading reverse-video cell is followed by faint or ghost-coloured cells). For a box whose hint
@@ -565,6 +684,14 @@ export interface Profile {
          * under the box. Optional.
          */
         readonly hints?: readonly string[];
+        /**
+         * A hint row under the box may lose text once the box holds a character: the harness hides
+         * one part of the row and leaves the rest standing (Codex drops `? for shortcuts` and keeps
+         * the segment after it). The Send Protocol then counts a later row under the box as that hint
+         * row when its words are the hint row's words with some left out, in order, at least one
+         * kept. A row with a word added or changed, or a row no hint row gives, still counts. Optional.
+         */
+        readonly losesText?: true;
         /**
          * Rows the harness draws under its box that are neither a statusline nor a dialog, each with a
          * name and a regular expression source (Claude Code's agents panel and its hints). The frame
@@ -629,6 +756,36 @@ export interface Profile {
      * a match in the rows the modal cues read does the same when those rows hold any cue. Optional.
      */
     readonly overlayRows?: readonly string[];
+    /**
+     * Rows that say a sign-in field is on screen, as regular expression sources read on the trimmed
+     * text of each of the screen's last rows (secret-field.ts `signInShown`). The field's own layout
+     * (`idle.frame.secret`) reads the field and draws the card; these rows are the wider net for a
+     * shape no layout reads yet. Where one matches and no other box was found, the Surface still
+     * names the field (`field: "secret"`): the phone keeps no draft and the bridge no line. Optional.
+     */
+    readonly signInRows?: readonly string[];
+    /**
+     * Rows that say the agent did not take a sign-in code, as regular expression sources read on the
+     * trimmed text of each row of the screen (secret-field.ts `signInRejections`). After a code is sent
+     * into a sign-in field, a read that shows more of them than the read before the submit key ends
+     * the send as a refusal of the code (`code_rejected`): the field is gone, and so is the code. Optional; with none, a field that closes is the only evidence, as before.
+     */
+    readonly signInErrors?: readonly string[];
+    /**
+     * How long, in ms, a code sent into a sign-in field may take to settle after the submit key: the
+     * agent checks the code with its server before it draws the next screen. The send stays open past
+     * S2 for this long, until a read with no field stands still or an error row shows. Optional; 0 or
+     * none waits S2 only.
+     */
+    readonly signInSettleMs?: number;
+    /**
+     * Rows that say a dialog Collie does not read holds the keys, as regular expression sources read on
+     * the trimmed text of every row of a screen with no box. For a screen that names no key and has no
+     * footer, so no cue reads it as a dialog (Claude Code's first-run theme step, when its grammar does not
+     * read the list). An ask a grammar read wins over it. Otherwise the modal reads `unreadable`:
+     * nothing is offered, and the screen is shown as a dialog Collie cannot read. Optional.
+     */
+    readonly dialogRows?: readonly string[];
     /**
      * True for a harness that draws its dialogs where the box stands, between the same two rules. The
      * frame walk then finds a box on a dialog screen, so the modal cues read the whole screen, the
@@ -830,11 +987,19 @@ export interface Profile {
     readonly settleMs?: number;
     /**
      * The harness takes ONE bracketed paste of a whole multi-line text and folds a long one into its
-     * collapse form, whose `lines` group counts the paste's line breaks. Measured per harness in the
-     * lab: where it is true and the multiplexer frames a paste itself (`pasteBlock`), a send is one
-     * paste instead of a write per line, so a long dictation never grows the box past the screen.
+     * collapse form, whose `lines` group counts the paste's lines as {@link foldLines} says. Measured
+     * per harness in the lab: where it is true and the multiplexer frames a paste itself (`pasteBlock`),
+     * a send is one paste instead of a write per line, so a long dictation never grows the box past the
+     * screen.
      */
     readonly block?: boolean;
+    /**
+     * What the collapse form's `lines` group counts on a whole paste (`block`): the line breaks
+     * (`breaks`, Claude Code 2.1.304: 30 lines fold to `+29 lines`) or the lines (`lines`, opencode
+     * 1.19.5 and 2.2.6: 30 lines fold to `[Pasted ~30 lines]`, one long line to `~1`). Optional, and
+     * only with `block`: absent reads `breaks`.
+     */
+    readonly foldLines?: "breaks" | "lines";
     /**
      * The token the harness draws for an image file it takes off a whole-text paste, as a regular
      * expression source (Claude Code: `[Image #N]`). Optional, and only with `block`: without it, a
@@ -1148,7 +1313,8 @@ function footerRows(value: JsonValue | undefined): FooterRow[] {
     names.add(name);
     const compiled = pattern(field(node, "pattern", at), `${at}.pattern`);
     if (compiled.test("")) fail(`${at}.pattern`, "must not match a blank row");
-    return { name, pattern: compiled.source };
+    if (node.chrome !== undefined && node.chrome !== true) fail(`${at}.chrome`, "must be true when it is set");
+    return node.chrome === true ? { name, pattern: compiled.source, chrome: true as const } : { name, pattern: compiled.source };
   });
 }
 
@@ -1194,11 +1360,17 @@ function commandList(value: JsonValue | undefined): CommandListRows {
   if (node.leadOpens !== undefined && node.leadOpens !== true && node.leadOpens !== false) fail(`${path}.leadOpens`, "must be true or false");
   if (node.leadOpens === true && (node.lead === undefined || node.lead === "")) fail(`${path}.leadOpens`, "needs a lead");
   if (node.staleWhenEmpty !== undefined && node.staleWhenEmpty !== true && node.staleWhenEmpty !== false) fail(`${path}.staleWhenEmpty`, "must be true or false");
+  if (node.pointerFill !== undefined && node.pointerFill !== true && node.pointerFill !== false) fail(`${path}.pointerFill`, "must be true or false");
+  if (node.pointerFill === true && node.pointerBold === true) fail(`${path}.pointerFill`, "cannot go with pointerBold");
+  if (node.inEdgeRun !== undefined && node.inEdgeRun !== true && node.inEdgeRun !== false) fail(`${path}.inEdgeRun`, "must be true or false");
+  if (node.inEdgeRun === true && !(withSides.sides ?? ["under", "above"]).includes("above")) fail(`${path}.inEdgeRun`, 'needs the side "above"');
   const withPointerBold = node.pointerBold === true ? { ...withNamespaces, pointerBold: true } : withNamespaces;
   const withArgumentHint = node.argumentHint === true ? { ...withPointerBold, argumentHint: true } : withPointerBold;
   const withArgumentList = node.argumentList === true ? { ...withArgumentHint, argumentList: true } : withArgumentHint;
   const withLeadOpens = node.leadOpens === true ? { ...withArgumentList, leadOpens: true } : withArgumentList;
-  const withStale = node.staleWhenEmpty === true ? { ...withLeadOpens, staleWhenEmpty: true } : withLeadOpens;
+  const withStaleOnly = node.staleWhenEmpty === true ? { ...withLeadOpens, staleWhenEmpty: true } : withLeadOpens;
+  const withFill = node.pointerFill === true ? { ...withStaleOnly, pointerFill: true } : withStaleOnly;
+  const withStale = node.inEdgeRun === true ? { ...withFill, inEdgeRun: true } : withFill;
   if (node.notForText === undefined) return withStale;
   const notFor = pattern(node.notForText, `${path}.notForText`);
   if (notFor.test("")) fail(`${path}.notForText`, "must not match an empty text");
@@ -1238,11 +1410,13 @@ function commandListFooter(value: JsonValue, path: string): CommandListFooter {
   return { pattern: compiled.source, maxRows: whole(field(node, "maxRows", path), `${path}.maxRows`, 1) };
 }
 
-/** `idle.volatile.below`: its row counts, and the hint rows, named footer rows, other screens' rows and command list only when the profile names them. */
+/** `idle.volatile.below`: its row counts, and `losesText` (only true, only beside hints), the hint rows, named footer rows, other screens' rows and command list only when the profile names them. */
 function volatileBelow(node: JsonObject): Profile["idle"]["volatile"]["below"] {
   const maxRows = whole(field(node, "maxRows", "idle.volatile.below"), "idle.volatile.below.maxRows", 0);
   const footerMaxRows = whole(field(node, "footerMaxRows", "idle.volatile.below"), "idle.volatile.below.footerMaxRows", 0);
-  const base: Profile["idle"]["volatile"]["below"] = { maxRows, footerMaxRows };
+  if (node.losesText !== undefined && node.losesText !== true) fail("idle.volatile.below.losesText", "must be true when present");
+  if (node.losesText === true && node.hints === undefined) fail("idle.volatile.below.losesText", "needs idle.volatile.below.hints: only a hint row may lose text");
+  const base: Profile["idle"]["volatile"]["below"] = node.losesText === true ? { maxRows, footerMaxRows, losesText: true } : { maxRows, footerMaxRows };
   const withHints =
     node.hints === undefined
       ? base
@@ -1347,8 +1521,10 @@ function parsePlaceholders(node: JsonObject): Profile["idle"]["placeholders"] {
       : { ...withPrefixes, patterns: textList(node.patterns, "idle.placeholders.patterns", 1).map((item, i) => pattern(item, `idle.placeholders.patterns[${String(i)}]`).source) };
   if (node.anyText !== undefined && node.anyText !== true && node.anyText !== false) fail("idle.placeholders.anyText", "must be true or false");
   const withAnyText = node.anyText === true ? { ...withPatterns, anyText: true as const } : withPatterns;
+  if (node.anyStyle !== undefined && node.anyStyle !== true && node.anyStyle !== false) fail("idle.placeholders.anyStyle", "must be true or false");
+  const withAnyStyle = node.anyStyle === true ? { ...withAnyText, anyStyle: true as const } : withAnyText;
   if (node.caretOnGhost !== undefined && node.caretOnGhost !== true && node.caretOnGhost !== false) fail("idle.placeholders.caretOnGhost", "must be true or false");
-  const withCaret = node.caretOnGhost === false ? { ...withAnyText, caretOnGhost: false as const } : withAnyText;
+  const withCaret = node.caretOnGhost === false ? { ...withAnyStyle, caretOnGhost: false as const } : withAnyStyle;
   if (node.fg === undefined) return withCaret;
   return { ...withCaret, fg: colourList(node.fg, "idle.placeholders.fg") };
 }
@@ -1368,7 +1544,32 @@ function parseTrailer(value: JsonValue): FrameTrailer {
 }
 
 /** The fields of a box that answers a question, as {@link parseAnswerBox} gathers them. */
-type AnswerBoxFields = { answers?: true; submit?: readonly string[]; newlineSubmits?: true };
+type AnswerBoxFields = { answers?: true; submit?: readonly string[]; newlineSubmits?: true; secret?: SecretField; precedes?: true };
+
+/** `idle.frame.secret`: a sign-in field ({@link FrameLayout.secret}). */
+/** {@link SecretField} while {@link parseSecret} builds it. */
+type SecretFields = { lead?: string; mask?: SecretMask; tail?: true; wrap?: true };
+
+function parseSecret(value: JsonValue, frameNode: JsonObject): SecretField {
+  const node = object(value, "idle.frame.secret");
+  if (frameNode.answers !== true || frameNode.newlineSubmits !== true) fail("idle.frame.secret", "needs answers and newlineSubmits");
+  const secret: SecretFields = {};
+  if (node.lead !== undefined) secret.lead = pattern(node.lead, "idle.frame.secret.lead").source;
+  if (node.tail !== undefined && node.tail !== true) fail("idle.frame.secret.tail", "must be true when named");
+  if (node.tail === true) secret.tail = true;
+  if (node.wrap !== undefined && node.wrap !== true) fail("idle.frame.secret.wrap", "must be true when named");
+  if (node.wrap === true) secret.wrap = true;
+  if (node.mask !== undefined) {
+    const mask = object(node.mask, "idle.frame.secret.mask");
+    const glyph = text(field(mask, "glyph", "idle.frame.secret.mask"), "idle.frame.secret.mask.glyph");
+    if ([...glyph].length !== 1) fail("idle.frame.secret.mask.glyph", "must be one character");
+    const clear = whole(field(mask, "clear", "idle.frame.secret.mask"), "idle.frame.secret.mask.clear", 0);
+    const cut = mask.cut === undefined ? undefined : text(mask.cut, "idle.frame.secret.mask.cut");
+    if (cut !== undefined && [...cut].length !== 1) fail("idle.frame.secret.mask.cut", "must be one character");
+    secret.mask = cut === undefined ? { glyph, clear } : { glyph, clear, cut };
+  }
+  return secret;
+}
 
 /** `idle.frame.answers`, `submit` and `newlineSubmits`: what a box that answers a question takes ({@link FrameLayout.answers}). */
 function parseAnswerBox(frameNode: JsonObject): AnswerBoxFields {
@@ -1381,6 +1582,9 @@ function parseAnswerBox(frameNode: JsonObject): AnswerBoxFields {
   if (frameNode.answers === true) box.answers = true;
   if (submit !== undefined) box.submit = submit;
   if (frameNode.newlineSubmits === true) box.newlineSubmits = true;
+  if (frameNode.secret !== undefined) box.secret = parseSecret(frameNode.secret, frameNode);
+  if (frameNode.precedes !== undefined && frameNode.precedes !== true) fail("idle.frame.precedes", "must be true when named");
+  if (frameNode.precedes === true) box.precedes = true;
   return box;
 }
 
@@ -1390,7 +1594,8 @@ function parseScroll(value: JsonValue, maxDraftRows: number): FrameScroll {
   const keeps = oneOf(field(node, "keeps", "idle.frame.scroll"), "idle.frame.scroll.keeps", SCROLL_KEEPS);
   const rows = whole(field(node, "rows", "idle.frame.scroll"), "idle.frame.scroll.rows", 1);
   if (rows > maxDraftRows) fail("idle.frame.scroll.rows", "must not pass maxDraftRows: the walk would never read a box that tall");
-  return { keeps, rows };
+  if (node.marker === undefined) return { keeps, rows };
+  return { keeps, rows, marker: pattern(node.marker, "idle.frame.scroll.marker").source };
 }
 
 /** `idle.frame`: the three anchors, the bounds, and the interior walk's own fields when the profile names that walk. */
@@ -1409,10 +1614,16 @@ function parseFrame(frameNode: JsonObject): FrameLayout {
   const withIndent = frameNode.draftIndent === undefined ? withWidgets : { ...withWidgets, draftIndent: whole(frameNode.draftIndent, "idle.frame.draftIndent", 1) };
   if (frameNode.draftLines !== undefined && frameNode.draftLines !== true && frameNode.draftLines !== false) fail("idle.frame.draftLines", "must be true or false");
   const withLines = frameNode.draftLines === true ? { ...withIndent, draftLines: true } : withIndent;
-  const scrolled = frameNode.scroll === undefined ? withLines : { ...withLines, scroll: parseScroll(frameNode.scroll, maxDraftRows) };
+  if (frameNode.draftCaret !== undefined && frameNode.draftCaret !== true && frameNode.draftCaret !== false) fail("idle.frame.draftCaret", "must be true or false");
+  const withCaretCell = frameNode.draftCaret === true ? { ...withLines, draftCaret: true } : withLines;
+  const withHints =
+    frameNode.placeholderPatterns === undefined
+      ? withCaretCell
+      : { ...withCaretCell, placeholderPatterns: textList(frameNode.placeholderPatterns, "idle.frame.placeholderPatterns", 1).map((item, i) => pattern(item, `idle.frame.placeholderPatterns[${String(i)}]`).source) };
+  const scrolled = frameNode.scroll === undefined ? withHints : { ...withHints, scroll: parseScroll(frameNode.scroll, maxDraftRows) };
   const base = { ...scrolled, ...parseAnswerBox(frameNode) };
   if (walk === "edges") {
-    for (const key of ["rows", "trailer", "continuation", "ownPrompt", "maxWidgetRows"] as const) {
+    for (const key of ["rows", "trailer", "continuation", "ownPrompt", "maxWidgetRows", "secret"] as const) {
       if (frameNode[key] !== undefined) fail(`idle.frame.${key}`, "belongs to the interior walk");
     }
     const edgeBottom = anchor(field(frameNode, "bottom", "idle.frame"), "idle.frame.bottom", null, true);
@@ -1469,6 +1680,7 @@ export function parseProfile(raw: JsonValue): Profile {
   const volatileNode = object(field(idleNode, "volatile", "idle"), "idle.volatile");
   const aboveNode = object(field(volatileNode, "above", "idle.volatile"), "idle.volatile.above");
   const belowNode = object(field(volatileNode, "below", "idle.volatile"), "idle.volatile.below");
+  if (frameNode.precedes !== undefined) fail("idle.frame.precedes", "belongs to idle.frameAlternates");
   const idle: Profile["idle"] = {
     frame: parseFrame(frameNode),
     placeholders: parsePlaceholders(placeholderNode),
@@ -1493,7 +1705,38 @@ export function parseProfile(raw: JsonValue): Profile {
     idleNode.overlayRows === undefined
       ? undefined
       : list(idleNode.overlayRows, "idle.overlayRows").map((item, i) => pattern(item, `idle.overlayRows[${String(i)}]`).source);
-  const withOverlay0: Profile["idle"] = overlayRows === undefined ? withRunning : { ...withRunning, overlayRows };
+  const withOverlayRows: Profile["idle"] = overlayRows === undefined ? withRunning : { ...withRunning, overlayRows };
+  const signInRows =
+    idleNode.signInRows === undefined
+      ? undefined
+      : list(idleNode.signInRows, "idle.signInRows").map((item, i) => {
+          const row = pattern(item, `idle.signInRows[${String(i)}]`);
+          if (row.test("")) fail(`idle.signInRows[${String(i)}]`, "must not match a blank row");
+          return row.source;
+        });
+  const withSignInRows: Profile["idle"] = signInRows === undefined ? withOverlayRows : { ...withOverlayRows, signInRows };
+  const signInErrors =
+    idleNode.signInErrors === undefined
+      ? undefined
+      : list(idleNode.signInErrors, "idle.signInErrors").map((item, i) => {
+          const row = pattern(item, `idle.signInErrors[${String(i)}]`);
+          if (row.test("")) fail(`idle.signInErrors[${String(i)}]`, "must not match a blank row");
+          return row.source;
+        });
+  const withSignInErrors: Profile["idle"] = signInErrors === undefined ? withSignInRows : { ...withSignInRows, signInErrors };
+  const withSignIn: Profile["idle"] =
+    idleNode.signInSettleMs === undefined
+      ? withSignInErrors
+      : { ...withSignInErrors, signInSettleMs: millis(idleNode.signInSettleMs, "idle.signInSettleMs", 0, 30_000) };
+  const dialogRows =
+    idleNode.dialogRows === undefined
+      ? undefined
+      : list(idleNode.dialogRows, "idle.dialogRows").map((item, i) => {
+          const row = pattern(item, `idle.dialogRows[${String(i)}]`);
+          if (row.test("")) fail(`idle.dialogRows[${String(i)}]`, "must not match a blank row");
+          return row.source;
+        });
+  const withOverlay0: Profile["idle"] = dialogRows === undefined ? withSignIn : { ...withSignIn, dialogRows };
   const withOverlay: Profile["idle"] =
     idleNode.frameAlternates === undefined
       ? withOverlay0
@@ -1670,6 +1913,12 @@ export function parseProfile(raw: JsonValue): Profile {
     if (block === true && bracketed !== true) fail("paste.block", "needs paste.bracketed");
     paste = settleMs === undefined ? { bracketed: bracketed === true } : { bracketed: bracketed === true, settleMs };
     if (block === true) paste = { ...paste, block: true };
+    const foldLines = pasteNode.foldLines;
+    if (foldLines !== undefined) {
+      if (foldLines !== "breaks" && foldLines !== "lines") fail("paste.foldLines", 'must be "breaks" or "lines"');
+      if (block !== true) fail("paste.foldLines", "needs paste.block");
+      paste = { ...paste, foldLines };
+    }
     if (pasteNode.image !== undefined) {
       if (block !== true) fail("paste.image", "needs paste.block");
       paste = { ...paste, image: pattern(pasteNode.image, "paste.image").source };

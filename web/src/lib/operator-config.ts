@@ -1,9 +1,11 @@
+import { noteServerApiVersion } from "./api-skew";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { fetchConfig, __resetConfigMemo } from "@/lib/api";
 import { acceptOperatorFonts, applyOperatorFonts, type OperatorFontFace } from "@/lib/operator-fonts";
 import { designPrefs, subscribeDesign } from "@/lib/design";
 import { getDeviceToken, subscribePairing } from "@/lib/pairing";
+import { readRememberedMux, readRememberedSttOffered, rememberMux, rememberStt } from "@/lib/remembered-mux";
 import { normalizeScope, scopeKey, type Scope } from "@/lib/scope";
 import type {
   MuxConfig,
@@ -14,6 +16,9 @@ import type {
   UploadCapability,
   WhistleStatus,
 } from "@/lib/types";
+
+/** The wire shape of `operatorShortcuts`, read-only once held. */
+export type OperatorShortcutsWire = { readonly [name: string]: readonly string[] };
 
 // The startup-resolved half of /api/config, read ONCE and held in module state: the operator's own
 // rows (their `commands.toml` palette, their `keys.toml` tray presets and their
@@ -47,6 +52,9 @@ import type {
 
 let current: readonly OperatorCommand[] = [];
 let currentKeys: readonly OperatorKeyRow[] = [];
+// The operator's raw keyboard shortcuts (`shortcuts.toml`). `null` until a read succeeds and on a bridge
+// with no such file or older than the field. The strings are not parsed here: the keymap owns the grammar.
+let currentShortcuts: OperatorShortcutsWire | null = null;
 let currentReplies: readonly OperatorQuickReplyRow[] = [];
 // The operator's typefaces, already re-validated: nothing downstream of this store should ever see
 // a row this client would refuse to render (lib/operator-fonts.ts owns the grammar).
@@ -54,11 +62,23 @@ let currentFonts: readonly OperatorFontFace[] = [];
 // `null` until a read succeeds, AND on a bridge that publishes none — the two are deliberately the
 // same value, because both mean "nothing said otherwise" and mux-capability.ts answers both the
 // same way: capable.
-let currentMux: MuxConfig | null = null;
+//
+// THE SEED: at module load it starts from the last known answer of THIS machine (lib/remembered-mux.ts),
+// so the first frame draws the controls where they stood last time. The rule is "last known, else
+// capable; a real read replaces it": with nothing remembered it is `null` and mux-capability.ts's
+// fail-open default holds, and a successful read below replaces it in full, never merging into it.
+// Only this front machine's block is seeded; a member's and a session's blocks (below) keep their
+// maps empty until their own read, because the remembered answers are per mount and never per host.
+let currentMux: MuxConfig | null = readRememberedMux();
 // `null` until a read succeeds AND on every bridge whose operator configured no provider — the two
 // are the same value on purpose, because both mean "there is no microphone here" (ADR 0029). Absent
 // is the feature being off, so nothing has to distinguish them.
 let currentStt: SttCapability | null = null;
+// Whether the last read offered a speech provider, remembered on this device (lib/remembered-mux.ts).
+// It is NOT put into `currentStt`: Settings names the provider from that block and a remembered
+// boolean has no provider to name. `getSttCapabilityOrSeed` below hands the composer's microphone a
+// disabled placeholder while the first read of this page is in flight, and nothing else.
+let seededStt = readRememberedSttOffered();
 // `null` until a read succeeds AND on every bridge older than the field. The two are the same value
 // on purpose: both mean "nothing said otherwise", and lib/attachments.ts answers both with the
 // contract that shipped before attachments existed — 10 MB, images only.
@@ -111,8 +131,11 @@ export function loadOperatorCommands(): Promise<void> {
     try {
       const cfg = await fetchConfig();
       if (startedIn !== generation) return;
+      // The bridge's API number against this bundle's: words once when they differ (M102 spec 14).
+      noteServerApiVersion(cfg.apiVersion);
       current = cfg.operatorCommands ?? [];
       currentKeys = cfg.operatorKeys ?? [];
+      currentShortcuts = cfg.operatorShortcuts ?? null;
       currentReplies = cfg.operatorQuickReplies ?? [];
       currentFonts = acceptOperatorFonts(cfg.operatorFonts ?? []);
       // The server's rows are now the authority, superseding the single face design.ts mirrored into
@@ -122,6 +145,10 @@ export function loadOperatorCommands(): Promise<void> {
       applyOperatorFonts(currentFonts, designPrefs().font);
       currentMux = cfg.mux ?? null;
       currentStt = cfg.stt ?? null;
+      // Remember this machine's own answer for the next cold load (after the swap above, so a failure to
+      // write never costs the read).
+      rememberMux(cfg.mux);
+      rememberStt(cfg.stt);
       currentUpload = cfg.upload ?? null;
       currentDocHosts = cfg.docHosts ?? [];
       currentQuota = cfg.quota === true;
@@ -155,6 +182,15 @@ export function getOperatorCommands(): readonly OperatorCommand[] {
 
 export function getOperatorKeys(): readonly OperatorKeyRow[] {
   return currentKeys;
+}
+
+/**
+ * The operator's keyboard shortcuts exactly as the bridge sent them: action name to binding strings,
+ * `[]` meaning unbound. `null` when there is none to apply. Parsing and validating belong to the
+ * keymap, so one grammar lives in one place.
+ */
+export function getOperatorShortcuts(): OperatorShortcutsWire | null {
+  return currentShortcuts;
 }
 
 export function getOperatorQuickReplies(): readonly OperatorQuickReplyRow[] {
@@ -287,6 +323,20 @@ export function getSttCapability(): SttCapability | null {
 }
 
 /**
+ * What the composer's microphone asks: the real block, or, until the first read of this page lands, a
+ * DISABLED placeholder when the last read on this device offered a provider, so the small microphone
+ * is drawn in its place from the first frame. Disabled because a remembered boolean cannot say whether
+ * the provider can serve right now, nor what it takes (`input`); the real block enables it in the same
+ * slot. `null` when nothing was offered, nothing is remembered, or the read has landed with no provider.
+ */
+export function getSttCapabilityOrSeed(): SttCapability | null {
+  if (currentStt !== null) return currentStt;
+  return seededStt && !everLoaded ? SEEDED_STT : null;
+}
+
+const SEEDED_STT: SttCapability = { provider: "", available: false };
+
+/**
  * What this collie accepts as an attachment, or `null` when nothing has said otherwise (no read yet,
  * a failed read, or a bridge older than the field). Consumers go through lib/attachments.ts, which
  * is where `null` becomes an answer.
@@ -343,6 +393,14 @@ export function useOperatorKeys(): readonly OperatorKeyRow[] {
     void loadOperatorCommands();
   }, []);
   return useSyncExternalStore(subscribeOperatorConfig, getOperatorKeys, getOperatorKeys);
+}
+
+/** Reactive read of the operator's keyboard shortcuts, raw as the bridge sent them. Same one-shot fetch, same contract. */
+export function useOperatorShortcuts(): OperatorShortcutsWire | null {
+  useEffect(() => {
+    void loadOperatorCommands();
+  }, []);
+  return useSyncExternalStore(subscribeOperatorConfig, getOperatorShortcuts, getOperatorShortcuts);
 }
 
 /** Reactive read of the operator's typefaces. Same one-shot fetch, same contract. */
@@ -429,10 +487,12 @@ export function __resetOperatorCommands(): void {
   sessionMuxInflight.clear();
   current = [];
   currentKeys = [];
+  currentShortcuts = null;
   currentReplies = [];
   currentFonts = [];
   currentMux = null;
   currentStt = null;
+  seededStt = false;
   currentWhistle = null;
   currentUpload = null;
   currentDocHosts = [];
@@ -443,6 +503,15 @@ export function __resetOperatorCommands(): void {
   loaded = false;
   everLoaded = false;
   listeners.clear();
+}
+
+/**
+ * Test helper: start the store from what this device remembers, as a page load does. The reset above
+ * leaves it empty, so a case that wants a seed writes the answers first and then calls this.
+ */
+export function __seedOperatorConfig(): void {
+  currentMux = readRememberedMux();
+  seededStt = readRememberedSttOffered();
 }
 
 /** Whether a read of the config has ever succeeded in this page session. */

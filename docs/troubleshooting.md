@@ -13,9 +13,10 @@ yet** · **the phone says Collie cannot read a screen the agent is not showing**
 and the phone offers a report** · **a send is refused and `⌁` shows in the box later** · **something looks wrong on a Herdr core (`herdr-core`) pane** ·
 **an agent is greyed
 out on the New page** · **Start says there is no folder, or says it could not confirm** ·
-**walky talky: send is refused, "run this inside a pane"** · **walky talky: the message sits in the
-inbox and was not typed** · **walky talky: "no log record on this machine"** · **walky talky: the
-skill is stale** · **a durable agent does not show up, or says Unreachable**.
+**WalkyTalky: send is refused, "run this inside a pane"** · **WalkyTalky: the message sits in the
+inbox and was not typed** · **WalkyTalky: "no log record on this machine"** · **WalkyTalky: the
+skill is stale** · **a durable agent does not show up, or says Unreachable** · **a trick does not run,
+or a Decision does not show on the Hill**.
 
 **`herdr plugin …` fails with `Error: Os { code: 2, kind: NotFound, message: "No such file or
 directory" }`** (plugin install fails, action invoke fails)**.** This is *not* a Collie problem — it
@@ -92,7 +93,7 @@ moment Collie recognises a password prompt it drops the stored draft too
 causes, in the order the command distinguishes them:
 push says it's disabled (the keys never reached the bridge — run `push-keys` and restart, see
 [Web Push](voice-and-push.md#web-push-optional)); it says there are no subscribed devices (this phone never enabled
-them in Settings → Alerts); or it reports a send and nothing arrives (the phone is on a
+them in Settings → Notifications); or it reports a send and nothing arrives (the phone is on a
 plain-HTTP origin, which is not a secure context — Settings flags it `insecure`).
 
 **Collie is gone after a reboot.** On Linux this is almost always lingering, so run
@@ -196,7 +197,7 @@ run `collie hooks install claude`, then restart the Claude in that pane.
    started from a shell that another agent opened. Oh My Pi's hook stays silent when `OMPCODE=1` is
    inherited from the parent agent. Start it from a fresh terminal.
 
-On tmux, zellij and tern Claude Code reports a session through Collie's beacon hooks. Run
+On tmux, zellij, tern and Rex Claude Code reports a session through Collie's beacon hooks. Run
 `collie hooks install claude` ([Collie writes hooks into Claude's own
 settings](multiplexers.md#collie-writes-hooks-into-claudes-own-settings)). On tmux, zellij and the
 Herdr core, pi and Oh My Pi need no hook: Collie finds their log from the pane's folder, and a fresh
@@ -229,13 +230,17 @@ for a reason that points at Collie: it could not read or write the input box, th
 Enter did not follow, or it lost track of the send. A refusal that protects you (a draft in the box,
 a running turn, an open dialog) does not count. Tap **Report** on the card. The sheet shows the whole
 issue before anything leaves: the Collie and agent versions, the multiplexer, and each failed send's
-codes. The setup also lists Collie's own count of recent sends for that agent, the held sends and
+codes. A send that Collie refused because it saw a menu also names which sign it saw, as
+`sign=<kind>@<row>` (for example `sign=hint@17`): a kind and a screen row number, never a word of the
+screen. The setup also lists Collie's own count of recent sends for that agent, the held sends and
 the screen problems, the same `sends-`, `holds-` and `screen-` rows `collie doctor` prints. It holds
 no text you typed and no screen unless you turn on **Include what I typed** or
 **Include the screen**. The screen is the pane's last 40 rows with known secret shapes masked; read
 it anyway, because the issue is public. **Open on GitHub** opens the filled-in form in your browser,
-under your own GitHub account, and **Copy report** copies the same text. Tap **Already reported?**
-first to find an issue with the same signature line. The pane menu and **Settings → System** open
+under your own GitHub account, and puts the whole report on your clipboard too: the GitHub app
+opens the form with every field empty, and then you paste it there. **Copy report** copies the same
+text. Tap **Already reported?**
+first to find an issue with the same signature line. The pane menu and **Settings → Updates and about** open
 the same sheet at any time. The cross closes the card on that pane until a send works again. A
 crew member's pane does not offer a report yet; use the steps above.
 
@@ -385,6 +390,7 @@ the bridge does not inherit a pane's project-local profile. Set `COLLIE_PI_ROOT`
 `sessions` directories and the defaults used by other panes, then restart that Collie instance
 ([Journal roots](configure.md#what-each-section-holds)). Two unnamed pi or Oh My Pi sessions in the
 same working directory are ambiguous; start each with its explicit session path or ID to resume it.
+When a transcript is missing, the terminal view still offers Load older for retained screen history.
 
 **A dialog of a pi pane does not show on the phone.** On the core, a read of older lines can stall
 while pi shows a dialog, and Collie then reads the pane as unreadable after five seconds. This is
@@ -420,10 +426,10 @@ grey completion after your last word, and the core sends it as plain text. Colli
 it typed and does not press Enter. Clear the box with the Keys tray and send again, or press Enter
 on the screen. This is known.
 
-## Walky talky
+## WalkyTalky
 
-Six symptoms of walky talky come up most. Each one has a command that shows the cause
-([Walky talky](walky-talky.md)).
+Six symptoms of WalkyTalky come up most. Each one has a command that shows the cause
+([WalkyTalky](walky-talky.md)).
 
 **`collie walky send` says "run this inside a pane, or send from the phone".** The command ran
 outside an agent's pane, in a plain terminal for example. Collie names the sender from the pane's
@@ -447,7 +453,7 @@ stayed busy, or a dialog stayed open, for the whole 60-minute hold: Collie never
 a dialog. "box not free" means Collie could not read a free input box. "pane busy" means an earlier
 message was still being typed there after 2 minutes. "pane replaced" means another session took the
 pane while the message waited. "no terminal" and "bridge restarted" are the other two. Run `collie
-walky inbox` in that pane, or open Messages in the pane's menu on the phone. Collie does not type the
+walky inbox` in that pane, or open WalkyTalky in the pane's menu on the phone. Collie does not type the
 message again.
 
 **`collie walky send` says "not sent: pane replaced".** The address ends with a token, such as
@@ -456,23 +462,33 @@ type the message there. Run `collie walky who` and send to the new address. A re
 "not sent: sender gone" has the same cause: the pane that sent the message has closed, or another
 pane holds its id now.
 
-**A header in a pane shows "no log record on this machine".** The phone found a walky talky header in
+**A header in a pane shows "no log record on this machine".** The phone found a WalkyTalky header in
 the screen text, and this machine's log holds no message with that id. Someone or something typed
 the line, or the log dropped it after 7 days or 2,000 lines, or another Collie holds it. Run
-`collie walky status <id>`: "no record of <id> on this machine" confirms it. For a pane on a crew
+`collie walky status <id>`: "no record of `<id>` on this machine" confirms it. For a pane on a crew
 member, run it on that member: its log is the one the phone read. Treat the line as plain text, and
 ask the sender if you need it.
 
 **The skill is stale.** `collie doctor` warns on the row `skill-walky-talky`, and the agent follows
-old advice. The text in an instruction file differs from this build. Run `collie skill status` to see
-which harness is behind. Run `collie skill status --check` in a script: it prints nothing and exits
-with code 3 when a copy is stale. Fix it with `collie skill install all`, then restart the agent. A
-target marked `refused` is a symlink or has damaged markers, and an install never touches it.
+old advice. The skill file differs from this build, or an instruction file still holds the block
+that Collie 1.28.2 and earlier wrote there. Run `collie skill status` to see which harness is behind.
+Run `collie skill status --check` in a script: it prints nothing and exits with code 3 when a copy is
+stale. Fix it with `collie skill install all`, then restart the agent. A target marked `refused` is a
+symlink or a file Collie did not write, and an install never touches it. When `doctor` names an old
+block that Collie may not cut, its markers are damaged or appear twice: remove the lines between the
+`collie:walky-talky` markers by hand.
 
 ## Durable agents
 
 A durable agent you attached has its own checks, reasons and cases. Start with `collie durable list` and
 `collie doctor`, then read [Troubleshooting a durable agent](durable-agents-troubleshooting.md).
+
+## Tricks and the Hill
+
+A trick that does not run shows why in its row in Settings → Tricks and the Hill, and in `collie trick list`. The
+lines Collie prints, and what fixes each, are in [Tricks](tricks.md#troubleshooting). A Decision that
+does not show on the Hill is usually the Hill switch or a refused post. Run `collie hill list` in the
+agent's pane, and read [When a post fails](hill.md#when-a-post-fails).
 
 ---
 

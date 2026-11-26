@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Bell } from "lucide-react";
+
+import { Icon } from "@/components/icons/icon";
 
 import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
@@ -41,7 +42,7 @@ export function PushControl() {
     <Card className="gap-0 py-0">
       <div className="flex items-center justify-between gap-4 p-4">
         <div className="flex min-w-0 items-start gap-3">
-          <Bell className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+          <Icon name="notifications" className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
           <div className="min-w-0">
             <div className="font-medium">{t("settings.push.title")}</div>
             <p className="text-sm text-muted-foreground">{t("settings.push.description")}</p>

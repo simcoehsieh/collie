@@ -70,12 +70,15 @@ describe("AgentCard — approve from the row", () => {
   });
 
   it("a dialog that moved on under the peek is refused and re-read", async () => {
-    // First read (the peek) sees revision 7; the guard's fresh read sees 8 → "changed".
+    // The peek sees the Bash permission; the guard's fresh read sees a DIFFERENT dialog → "changed".
+    // (Upstream 1.30 dropped the revision check: a revision that moved over the same dialog is no
+    // refusal any more, dialog-guard.ts says why, so the dialog itself has to move here.)
     let revision = 7;
     server.use(
       http.get("/api/pane/:id", () => {
         reads++;
-        return HttpResponse.json({ paneId: "w1:p1", text: fixture("claude--permission-bash"), truncated: false, revision: revision++ });
+        const text = fixture(reads === 2 ? "claude--permission-edit" : "claude--permission-bash");
+        return HttpResponse.json({ paneId: "w1:p1", text, truncated: false, revision: revision++ });
       }),
       http.post<never, { keys: string[]; expected_prompt?: string }>("/api/pane/:id/keys", async ({ request }) => {
         posted = await request.json();

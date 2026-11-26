@@ -2,7 +2,8 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { IdleLock } from "./idle-lock";
-import { Wordmark } from "./wordmark";
+// The sidebar's word is drawn inside wide-layout.tsx's private SidebarTop, so it is read as source.
+import wideLayout from "./wide-layout.tsx?raw";
 
 // FORK (2026-11-09): on a branded machine the product's name on screen is the install's, not
 // "Collie". The brand module is mocked for the same reason as app-header-brand.test.tsx. The
@@ -20,9 +21,10 @@ describe("branded product name", () => {
     expect(screen.queryByText("Collie")).toBeNull();
   });
 
-  it("the large-screen wordmark is the install's name, with no PWA suffix", () => {
-    const { container } = render(<Wordmark />);
-    expect(container.textContent).toBe("Meow");
+  it("the large-screen sidebar names the install instead of upstream's ColliePWA wordmark", () => {
+    // Upstream 1.29 drew the sidebar's name as outlines (collie-wordmark.tsx) and deleted the text
+    // Wordmark the fork had branded; a branded build still shows its own word there.
+    expect(wideLayout).toContain("{BRAND.shortName ? BRAND_WORD : <CollieWordmark />}");
   });
 
 });

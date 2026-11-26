@@ -3,7 +3,6 @@
 // (pane-actions-sheet.tsx). Upstream's actions-row.test.tsx runs with the pill (MODE `test`).
 
 import { render, screen } from "@testing-library/react";
-import { Keyboard } from "lucide-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { __resetHarnessBar } from "@/lib/harness-bar-pref";
@@ -17,7 +16,7 @@ afterEach(() => {
 });
 
 const took = async () => true;
-const keys: GeneralAction = { id: "keys", icon: Keyboard, label: "Keys", onSelect: vi.fn() };
+const keys: GeneralAction = { id: "keys", icon: "keys-drawer", label: "Keys", onSelect: vi.fn() };
 
 describe("the belt without its pinned Zoom pill (fork)", () => {
   it("draws no Zoom pill when the pane offers one, and keeps Stop at the belt's start", () => {

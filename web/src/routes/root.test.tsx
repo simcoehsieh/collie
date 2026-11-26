@@ -8,7 +8,7 @@ import { server } from "@/test/setup";
 import { __resetOperatorCommands } from "@/lib/operator-config";
 import { CONNECTION_LOST_MS } from "@/hooks/use-connection-lost";
 import { __resetConnectionHealth } from "@/lib/connection-health";
-import { collieMark, markIsLive, markPaper } from "@/test/collie-mark";
+import { markIsLive, markPaper, markState } from "@/test/collie-mark";
 import { ROOT_ROUTE_ID, type HomeData, type PaneData } from "@/lib/loaders";
 import { en } from "@/lib/i18n/messages/en";
 import {
@@ -55,9 +55,9 @@ describe("BootSplash — escalates a stuck cold start", () => {
     // rest state is that mark still, muted. No bloom, because we have stopped trying, and a
     // blooming mark would say otherwise. (The "no gallop sprite here" assertion went with the
     // sprite itself — `dog-gallop` no longer exists to match, so the check had become vacuous.)
-    const mark = collieMark(container);
     expect(markIsLive(container)).toBe(false);
-    expect(mark?.getAttribute("class")).toMatch(/grayscale/);
+    // FORK: the cat's resting state is `rest` (meow-mark.tsx), where upstream's mark says `idle`.
+    expect(markState(container)).toBe("rest");
   });
 });
 

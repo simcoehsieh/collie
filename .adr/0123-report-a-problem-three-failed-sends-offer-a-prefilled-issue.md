@@ -2,7 +2,10 @@
 
 - **Status:** Accepted
 - **Date:** 2026-10-25
-- **Shipped in:** 1.24.1
+- **Related:** [ADR 0034](./0034-collie-collects-nothing-and-opt-in-is-the-ceiling.md), now a stub
+  whose rule [ADR 0129](./0129-an-anonymous-install-count-on-by-default.md) holds: a person may send a
+  report as a prefilled GitHub issue that they open and submit themselves. Collie makes no call and
+  collects nothing there, so nothing about collection changes.
 - **Trail:** `web/src/lib/report/trouble.ts` (the rule) · `web/src/lib/report/store.ts` ·
   `web/src/lib/report/body.ts` (the issue text and the link) · `web/src/components/report-card.tsx` ·
   `web/src/components/report-sheet.tsx` · `web/src/components/report-control.tsx` ·
@@ -180,3 +183,10 @@ reporter to see why. The setup block now carries those facts itself.
 - **The link's length.** `fitLink` cuts these rows after the screen and before the oldest sends:
   `screen-*` rows first, then `holds-*`, then `sends-*`. The sheet says how many it left out, and
   Copy report keeps all of them.
+
+## Amendment, 2026-11-25: the send line names the menu sign
+
+A send refused `menu_open` keeps which sign of the generic menu sign fired and on which screen row
+(`menuSign: { kind, row }`, M102 spec 12). The send line now prints it as `sign=<kind>@<row>`, after
+`saw=`, by kind and row number only, never a character of the screen, and a kind the app does not
+know prints nothing. The link's length rule and its cutting order are unchanged.

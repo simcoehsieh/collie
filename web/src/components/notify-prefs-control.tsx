@@ -1,4 +1,5 @@
-import { BellRing, Loader2, X } from "lucide-react";
+import { X } from "lucide-react";
+import { Icon } from "@/components/icons/icon";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -17,16 +18,16 @@ import {
   withSnooze,
   without,
 } from "@/lib/notify-rules";
-import { cn } from "@/lib/utils";
 import type { AgentView, PaneNotifyMode, PaneNotifyRule } from "@/lib/types";
 import { paneName } from "@/lib/pane-name";
 import type { NotifyPrefs } from "@/lib/api";
 import type { CacheWatchListEntry } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 // Which lifecycle events are worth a push. Bridge-wide (fans out to every device, like the snooze),
-// so the copy says so. Six switches: "Needs input" (blocked, default on), "Finished" (done,
+// so the copy says so. Seven switches: "Needs you" (blocked, default on), "Finished" (done,
 // default off), "One notification per agent" (individual, default on), "App updates" (updates, default on), "Machine load stays high" (machines, default on),
-// and "Cache about to go cold" (cache, default off).
+// "Decisions that need you now" (decisions, default on) and "Cache about to go cold" (cache, default off).
 // Optimistic toggle with revert on failure — see useNotifyPrefs.
 //
 // The fourth switch brings a section with it: the panes watched one by one from their own settings
@@ -48,13 +49,16 @@ const ROWS: ReadonlyArray<{ key: NotifySwitch; labelKey: MessageKey; hintKey: Me
   },
   {
     key: "updates",
-    labelKey: "settings.notify.updates.label",
+    labelKey: "settings.notify.newVersion.label",
     hintKey: "settings.notify.updates.hint",
   },
   // Machine alerts (ADR 0084). Default on: a machine only alerts once the operator set a rule on its
   // page, so this switch is the one place to silence every rule at once. Above `cache` so the watched
   // panes stay under the switch they belong to.
   { key: "machines", labelKey: "settings.notify.machines.label", hintKey: "settings.notify.machines.hint" },
+  // A Decision of priority `now` on the Hill (bridge/hill/push.ts). Default on: the poster's `now` is the
+  // opt-in, and the bridge caps how often it rings. Above `cache` for the reason `machines` is.
+  { key: "decisions", labelKey: "settings.notify.decisionNow.label", hintKey: "settings.notify.decisionNow.hint" },
   // The fourth, and the only one that is ALSO switchable per pane. Its hint says so, because the rule
   // is global OR per-pane with no per-pane off — a watched list keeps working under this switch, and an
   // operator who cannot see that would read a silent list as a list that stopped (ADR 0042).
@@ -74,7 +78,15 @@ const PANE_SNOOZE_MS = 60 * 60_000;
 /** A stable empty roster, so a caller that passes nothing does not hand a fresh array per render. */
 const NO_PANES: readonly AgentView[] = [];
 
-export function NotifyPrefsControl({ panes = NO_PANES }: { panes?: readonly AgentView[] }) {
+
+/**
+ * `only` draws a part of the card, for a page that sets its switches under several headings (Settings,
+ * Notifications: "Notify me when", "Cache", "Machine load"). The page's heading then says what the card's own
+ * head said, so a part draws no head. Without it, the whole card, as the playground shows it.
+ */
+export type NotifyPart = { rows: readonly (keyof NotifyPrefs)[]; watched: boolean };
+
+export function NotifyPrefsControl({ only, panes = NO_PANES }: { only?: NotifyPart; panes?: readonly AgentView[] } = {}) {
   useLocale();
   const { prefs, busy, toggle, setPanes } = useNotifyPrefs();
   const watched = useCacheWatchList();
@@ -89,6 +101,7 @@ export function NotifyPrefsControl({ panes = NO_PANES }: { panes?: readonly Agen
       onForget={(id) => void watched.forget(id)}
       panes={panes}
       onSetPanes={(next) => void setPanes(next)}
+      only={only}
     />
   );
 }
@@ -113,7 +126,9 @@ export function NotifyPrefsCard({
   onForget,
   panes = NO_PANES,
   onSetPanes,
+  only,
 }: {
+  only?: NotifyPart | undefined;
   /** Null until the bridge answers. The switches stay disabled, the card's shape does not move. */
   prefs: NotifyPrefs | null;
   busy: boolean;
@@ -136,29 +151,30 @@ export function NotifyPrefsCard({
   const agentPanes = panes.filter((p) => p.kind !== "shell");
   const orphans = prefs ? orphanRules(rules, agentPanes) : [];
   const setPanes = (next: PaneNotifyRule[]) => onSetPanes?.(next);
+  const rows = only === undefined ? ROWS : ROWS.filter((row) => only.rows.includes(row.key));
 
   return (
     <Card className="gap-0 py-0">
-      <div className="flex items-center justify-between gap-4 p-4">
+      {only === undefined && <div className="flex items-center justify-between gap-4 p-4">
         <div className="flex min-w-0 items-start gap-3">
-          <BellRing className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+          <Icon name="notifications" className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
           <div className="min-w-0">
             <div className="font-medium">{t("settings.notify.title")}</div>
             <p className="text-sm text-muted-foreground">{t("settings.notify.description")}</p>
           </div>
         </div>
-        {!prefs && <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" />}
-      </div>
+        {!prefs && <Icon name="busy" className="size-4 shrink-0 animate-spin text-muted-foreground" />}
+      </div>}
 
       {/* Rendered before `prefs` lands, not after. ROWS is static, so the card's SHAPE is known from
           the first frame — only the switch values are pending. Gating the whole list on `prefs` grew
           this card by ~180px a moment after paint and pushed the rest of the page down with it. The
           switches stay disabled until the real values arrive, so nothing can be toggled from a
           placeholder state. */}
-      {ROWS.map((row) => (
+      {rows.map((row, i) => (
           <div
             key={row.key}
-            className="flex items-center justify-between gap-4 border-t border-border px-4 py-3"
+            className={cn("flex items-center justify-between gap-4 px-4 py-3", (only === undefined || i > 0) && "border-t border-border")}
           >
             <div className="min-w-0">
               <div className="text-sm font-medium">{t(row.labelKey)}</div>
@@ -173,41 +189,43 @@ export function NotifyPrefsCard({
           </div>
       ))}
 
-      {/* FORK: per-pane overrides. The section is always drawn (same no-jump argument as above);
-          its rows come from the snapshot the settings page already holds. */}
-      <div data-slot="notify-panes" className="border-t border-border px-4 py-3">
-        <div className="text-sm font-medium">{t("settings.notify.panes.title")}</div>
-        <p className="text-xs text-muted-foreground">{t("settings.notify.panes.hint")}</p>
-        {agentPanes.length === 0 && orphans.length === 0 && (
-          <p className="mt-2 text-xs text-muted-foreground">{t("settings.notify.panes.empty")}</p>
-        )}
-        <ul className="mt-2 flex flex-col divide-y divide-border">
-          {agentPanes.map((pane) => {
-            const hit = ruleFor(applied, pane);
-            return (
-              <PaneRuleRow
-                key={pane.paneId}
-                pane={pane}
-                rule={hit}
-                own={ownRule(rules, pane) !== null}
-                fromFile={hit !== null && operator.includes(hit)}
-                disabled={busy || !prefs}
-                onMode={(mode) => void setPanes(withMode(rules, pane, mode))}
-                onSnooze={(until) => void setPanes(withSnooze(rules, pane, until))}
+      {/* FORK: per-pane overrides, drawn with the part that holds the switches they override (or the whole card).
+ The section is always drawn there (same no-jump argument as above); its rows come from the snapshot the settings page already holds. */}
+      {(only === undefined || only.rows.includes("blocked")) && (
+        <div data-slot="notify-panes" className="border-t border-border px-4 py-3">
+          <div className="text-sm font-medium">{t("settings.notify.panes.title")}</div>
+          <p className="text-xs text-muted-foreground">{t("settings.notify.panes.hint")}</p>
+          {agentPanes.length === 0 && orphans.length === 0 && (
+            <p className="mt-2 text-xs text-muted-foreground">{t("settings.notify.panes.empty")}</p>
+          )}
+          <ul className="mt-2 flex flex-col divide-y divide-border">
+            {agentPanes.map((pane) => {
+              const hit = ruleFor(applied, pane);
+              return (
+                <PaneRuleRow
+                  key={pane.paneId}
+                  pane={pane}
+                  rule={hit}
+                  own={ownRule(rules, pane) !== null}
+                  fromFile={hit !== null && operator.includes(hit)}
+                  disabled={busy || !prefs}
+                  onMode={(mode) => void setPanes(withMode(rules, pane, mode))}
+                  onSnooze={(until) => void setPanes(withSnooze(rules, pane, until))}
+                />
+              );
+            })}
+            {orphans.map((rule, i) => (
+              <OrphanRuleRow
+                key={`${rule.paneId ?? ""}|${rule.label ?? ""}|${i}`}
+                rule={rule}
+                disabled={busy}
+                onRemove={() => void setPanes(without(rules, rule))}
               />
-            );
-          })}
-          {orphans.map((rule, i) => (
-            <OrphanRuleRow
-              key={`${rule.paneId ?? ""}|${rule.label ?? ""}|${i}`}
-              rule={rule}
-              disabled={busy}
-              onRemove={() => void setPanes(without(rules, rule))}
-            />
-          ))}
-        </ul>
-      </div>
-      <WatchedPanes entries={entries} busy={entriesBusy} onForget={onForget} />
+            ))}
+          </ul>
+        </div>
+      )}
+      {(only === undefined || only.watched) && <WatchedPanes entries={entries} busy={entriesBusy} onForget={onForget} />}
     </Card>
   );
 }

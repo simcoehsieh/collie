@@ -4,17 +4,24 @@ import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent }
 import { buzz } from "@/lib/haptics";
 
 // Hold a pill this long before the press counts as a long-press. Long enough that a tap or a scroll
-// fling never trips it, short enough to feel intentional rather than sluggish.
-const LONG_PRESS_MS = 450;
+// fling never trips it, short enough to feel intentional rather than sluggish. 500, since the hitbox
+// investigation: a press of 440ms or more used to open the sheet and no pane, and a slow tap is a
+// tap. The hold now has to be meant, and the look below says it is coming from 250ms.
+const LONG_PRESS_MS = 500;
 // Movement past this (px, from the press origin) cancels the pending long-press — that's a scroll or
 // a drag, not a hold. Keeps the strip's horizontal scroll working: a sideways pan cancels the timer.
 // Sized for a thumb: finger jitter during a deliberate hold is easily 10–15px, so a stricter bound
 // cancelled real holds on a phone; a scroll still moves well past this before the timer would fire.
-const MOVE_CANCEL_PX = 16;
+export const MOVE_CANCEL_PX = 16;
 // The press starts to SHOW only after this. A plain tap lifts well before it, so a tap never
 // flashes the hold's look; a finger still down past it is a hold in the making, and from here to the
 // hold's own mark the element eases toward "pressed" (`data-holding`, index.css `THE HOLD, SHOWN`).
-export const HOLD_FEEDBACK_DELAY_MS = 150;
+// 250, since the hitbox investigation: a slow tap (measured up to 300ms) is no hold, and the look is
+// what tells a person that holding on will open the sheet, so it comes after the slowest tap.
+export const HOLD_FEEDBACK_DELAY_MS = 250;
+// A press that moved further than this is no tap. Stricter than the hold's bound: a tap is short, so a thumb has no
+// time to wander, and a scroll that starts on the element has passed 8px before the finger lifts.
+const TAP_MOVE_PX = 8;
 
 interface LongPressOptions {
   delayMs?: number;
@@ -22,6 +29,27 @@ interface LongPressOptions {
   // Runs from the trusted pointer/contextmenu event that ends a completed hold. Use this for browser
   // APIs (notably opening a phone keyboard) that reject calls made from the hold timer itself.
   onReleaseAfterLongPress?: () => void;
+  /**
+   * Whether a hold in the making shows (`data-holding`, index.css `THE HOLD, SHOWN`). Default true. `"touch"` shows it
+   * for a touch or pen press only, and a mouse's hold stays silent: a chat block, whose text a mouse still selects
+   * (components/stream-block.tsx).
+   */
+  showHold?: boolean | "touch";
+  /**
+   * When the hold's look starts, in ms after `pointerdown`. Default {@link HOLD_FEEDBACK_DELAY_MS}, so a plain tap
+   * never flashes it. 0 shows it at the press: a control that is only ever held (the yes to a trick's code) shows
+   * its whole hold as progress.
+   */
+  feedbackDelayMs?: number;
+  /**
+   * Runs on the `pointerup` that ends a TAP: a primary press that did not become a hold, did not move past
+   * `tapMoveTolerance` and was not cancelled. The movement is judged by the same gate the hold's is, so a scroll that
+   * starts on the element is neither a hold nor a tap. The handler gets the `pointerup` and judges its target itself.
+   * Like the hold, it is armed only while `onLongPress` is set.
+   */
+  onTap?: (event: ReactPointerEvent) => void;
+  /** How far a tap may move, in px from the press origin, and still be a tap. Default {@link TAP_MOVE_PX}. */
+  tapMoveTolerance?: number;
 }
 
 /**
@@ -60,10 +88,17 @@ export function useLongPress(
     delayMs = LONG_PRESS_MS,
     moveTolerance = MOVE_CANCEL_PX,
     onReleaseAfterLongPress,
+    showHold = true,
+    feedbackDelayMs = HOLD_FEEDBACK_DELAY_MS,
+    onTap,
+    tapMoveTolerance = TAP_MOVE_PX,
   }: LongPressOptions = {},
 ) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startPos = useRef<{ x: number; y: number } | null>(null);
+  // The origin of a press that may still end as a tap. Dropped by movement past `tapMoveTolerance`, a cancel or a
+  // leave; kept apart from `startPos` because the hold's own bound is looser and a fired hold clears that one.
+  const tapFrom = useRef<{ x: number; y: number } | null>(null);
   // A long-press fired on the in-progress gesture → suppress the ensuing click so it doesn't navigate.
   const fired = useRef(false);
   const releaseHandled = useRef(false);
@@ -127,28 +162,33 @@ export function useLongPress(
       // hold timer (right-click still opens via onContextMenu below).
       if (e.button !== 0) return;
       startPos.current = { x: e.clientX, y: e.clientY };
+      tapFrom.current = onTap === undefined ? null : { x: e.clientX, y: e.clientY };
       if (timer.current !== null) clearTimeout(timer.current);
       timer.current = setTimeout(fire, delayMs);
       if (feedback.current !== null) clearTimeout(feedback.current);
-      feedback.current =
-        delayMs > HOLD_FEEDBACK_DELAY_MS ? setTimeout(() => setHolding(true), HOLD_FEEDBACK_DELAY_MS) : null;
-    },
-    [onLongPress, delayMs, fire],
-  );
-
-  const onPointerMove = useCallback(
-    (e: ReactPointerEvent) => {
-      const s = startPos.current;
-      if (!s) return;
-      if (Math.abs(e.clientX - s.x) > moveTolerance || Math.abs(e.clientY - s.y) > moveTolerance) {
-        clear();
+      const show = showHold === "touch" ? e.pointerType === "touch" || e.pointerType === "pen" : showHold;
+      feedback.current = null;
+      if (show && delayMs > feedbackDelayMs) {
+        if (feedbackDelayMs <= 0) setHolding(true);
+        else feedback.current = setTimeout(() => setHolding(true), feedbackDelayMs);
       }
     },
-    [clear, moveTolerance],
+    [onLongPress, delayMs, fire, showHold, onTap, feedbackDelayMs],
+  );
+
+  // THE ONE MOVEMENT GATE. A press that wanders past a bound is a scroll or a drag: past the hold's bound it is no
+  // hold, past the tap's it is no tap.
+  const onPointerMove = useCallback(
+    (e: ReactPointerEvent) => {
+      if (movedPast(tapFrom.current, e, tapMoveTolerance)) tapFrom.current = null;
+      if (movedPast(startPos.current, e, moveTolerance)) clear();
+    },
+    [clear, moveTolerance, tapMoveTolerance],
   );
 
   const finishPointerGesture = useCallback(
     (e?: ReactPointerEvent) => {
+      tapFrom.current = null;
       clear();
       if (!fired.current) return;
       // Do not let the button's pointer-up default action reclaim focus after the completion callback
@@ -157,6 +197,16 @@ export function useLongPress(
       finish();
     },
     [clear, finish],
+  );
+
+  // The lift that ends a press: a tap when the press is still a candidate and no hold fired on it.
+  const onPointerUp = useCallback(
+    (e?: ReactPointerEvent) => {
+      const tapped = tapFrom.current !== null && !fired.current;
+      finishPointerGesture(e);
+      if (tapped && e !== undefined) onTap?.(e);
+    },
+    [finishPointerGesture, onTap],
   );
 
   // Android Chrome raises `contextmenu` at the end of a long-press (desktop does on right-click). When
@@ -190,7 +240,7 @@ export function useLongPress(
   return {
     onPointerDown,
     onPointerMove,
-    onPointerUp: finishPointerGesture,
+    onPointerUp,
     onPointerLeave: finishPointerGesture,
     onPointerCancel: finishPointerGesture,
     onContextMenu,
@@ -198,6 +248,12 @@ export function useLongPress(
     // Present (as `""`) only while held, so a resting element carries neither attribute nor style.
     "data-holding": holding ? "" : undefined,
     // The fill runs over the time LEFT to the hold's mark, so it reaches "pressed" as the hold fires.
-    style: holding ? { animationDuration: `${delayMs - HOLD_FEEDBACK_DELAY_MS}ms` } : undefined,
+    style: holding ? { animationDuration: `${delayMs - feedbackDelayMs}ms` } : undefined,
   };
+}
+
+/** Whether the pointer stands further than `tolerance` px from `origin` on either axis. No origin: no press to judge. */
+function movedPast(origin: { x: number; y: number } | null, e: ReactPointerEvent, tolerance: number): boolean {
+  if (origin === null) return false;
+  return Math.abs(e.clientX - origin.x) > tolerance || Math.abs(e.clientY - origin.y) > tolerance;
 }

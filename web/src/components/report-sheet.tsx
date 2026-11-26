@@ -1,5 +1,5 @@
 // The Report a problem sheet (ADR 0123). One sheet, four doors: the card after failed sends, the pane
-// menu's "Report a problem", Settings, System, and the unread-dialog card (amendment 2026-10-28). It
+// menu's "Report a problem", Settings, Updates and about, and the unread-dialog card (amendment 2026-10-28). It
 // shows every word the issue will hold before anything leaves, and it leaves only by the person's
 // taps: Open on GitHub (a plain link into their own browser and their own GitHub login, where GitHub's
 // form is the last check) or Copy report. Collie holds no GitHub token, the phone never calls GitHub,
@@ -15,7 +15,7 @@
 // preview shows the masked rows before anything leaves, so the person still reads them and can switch
 // them off. That door also adds the phone's own facts (`readClientFacts`) to the setup block.
 
-import { ExternalLink, Search } from "lucide-react";
+import { Icon } from "@/components/icons/icon";
 import { useEffect, useState, type MouseEvent } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -215,6 +215,14 @@ export function ReportSheetView({ context, contextError, rows, episodes, fromSet
     window.open(link.url, "_blank", "noopener,noreferrer");
   }
 
+  // A link that fits opens as it always did, and the report goes to the clipboard on the same tap: the
+  // GitHub app opens the link with every field of the form empty, and the form then says the report is
+  // on the clipboard. The link holds the report, so a copy that fails stops nothing and says nothing.
+  function copyAlong(): void {
+    if (!canCopyText()) return;
+    copyText(reportText(full)).catch(() => {});
+  }
+
   return (
     <div data-slot="report-sheet" className="flex flex-col gap-3">
       {fromSettings && <p className="text-xs leading-snug text-muted-foreground">{t("report.sheet.fromSettings")}</p>}
@@ -288,15 +296,15 @@ export function ReportSheetView({ context, contextError, rows, episodes, fromSet
             href={link.url}
             target="_blank"
             rel="noopener noreferrer"
-            onClick={link.clipboard ? (event) => void openWithClipboard(event) : undefined}
+            onClick={link.clipboard ? (event) => void openWithClipboard(event) : copyAlong}
             className={cn(buttonVariants({ variant: "default" }), "h-11")}
           >
-            <ExternalLink className="size-4" />
+            <Icon name="open-external" className="size-4" />
             {t("report.sheet.open")}
           </a>
         ) : (
           <Button type="button" className="h-11" data-slot="report-open" disabled>
-            <ExternalLink className="size-4" />
+            <Icon name="open-external" className="size-4" />
             {t("report.sheet.open")}
           </Button>
         )}
@@ -312,7 +320,7 @@ export function ReportSheetView({ context, contextError, rows, episodes, fromSet
           rel="noopener noreferrer"
           className="inline-flex min-h-11 items-center justify-center gap-1.5 text-xs text-muted-foreground underline underline-offset-2"
         >
-          <Search className="size-3.5" />
+          <Icon name="search" className="size-3.5" />
           {t("report.sheet.search")}
         </a>
       </div>

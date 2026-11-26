@@ -53,6 +53,9 @@ describe("coerceDashPrefs", () => {
       paneOrder: "place",
       paneView: "chat",
       zoomPill: null,
+      pageZoom: true,
+      floatingThings: true,
+      usageRow: "percent",
     });
   });
 
@@ -104,6 +107,9 @@ describe("coerceDashPrefs", () => {
       paneOrder: "activity",
       paneView: "terminal",
       zoomPill: "off",
+      pageZoom: true,
+      floatingThings: true,
+      usageRow: "percent",
     });
   });
 
@@ -112,6 +118,25 @@ describe("coerceDashPrefs", () => {
     // The fork's own pins lived here until 1.14 took upstream's (lib/pins.ts, its own key). A blob a
     // device stored before then still carries the list; it is read by nothing and not kept.
     expect(coerceDashPrefs({ pinned: ["w1:p1"] })).not.toHaveProperty("pinned");
+  });
+
+  it("reads pageZoom as on unless a boolean false is stored", () => {
+    expect(coerceDashPrefs({}).pageZoom).toBe(true);
+    expect(coerceDashPrefs({ pageZoom: "no" }).pageZoom).toBe(true);
+    expect(coerceDashPrefs({ pageZoom: false }).pageZoom).toBe(false);
+  });
+
+  it("reads floatingThings as on unless a boolean false is stored", () => {
+    expect(coerceDashPrefs({}).floatingThings).toBe(true);
+    expect(coerceDashPrefs({ floatingThings: "off" }).floatingThings).toBe(true);
+    expect(coerceDashPrefs({ floatingThings: false }).floatingThings).toBe(false);
+  });
+
+  it("reads the usage row as Percent unless Dots is stored, so an install with no value gets Percent", () => {
+    expect(coerceDashPrefs({}).usageRow).toBe("percent");
+    expect(coerceDashPrefs({ usageRow: "bars" }).usageRow).toBe("percent");
+    expect(coerceDashPrefs({ usageRow: 3 }).usageRow).toBe("percent");
+    expect(coerceDashPrefs({ usageRow: "dots" }).usageRow).toBe("dots");
   });
 
   it("reads an unknown stored zoomPill as never chosen", () => {
@@ -244,6 +269,9 @@ describe("coerceDashPrefs", () => {
       paneOrder: "place",
       paneView: "chat",
       zoomPill: null,
+      pageZoom: true,
+      floatingThings: true,
+      usageRow: "percent",
     });
     // FORK: toMatchObject, not toEqual — this fork's DashPrefs carries fields upstream's does not
     // (the new-tab launcher, low power, the quota fold). What the case pins is unchanged: the rest of
@@ -286,6 +314,9 @@ describe("useDashPrefs", () => {
       paneOrder: "place",
       paneView: "chat",
       zoomPill: null,
+      pageZoom: true,
+      floatingThings: true,
+      usageRow: "percent",
     });
   });
 
@@ -314,6 +345,7 @@ describe("useDashPrefs", () => {
     act(() => first.result.current.setPaneOrder("activity"));
     act(() => first.result.current.setPaneView("terminal"));
     act(() => first.result.current.setZoomPill("off"));
+    act(() => first.result.current.setUsageRow("dots"));
 
     // A remount AND a fresh page (the store re-reads storage) both see the same values.
     __resetDashPrefs();
@@ -341,6 +373,9 @@ describe("useDashPrefs", () => {
       paneOrder: "activity",
       paneView: "terminal",
       zoomPill: "off",
+      pageZoom: true,
+      floatingThings: true,
+      usageRow: "dots",
     });
   });
 

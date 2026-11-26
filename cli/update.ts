@@ -1,3 +1,4 @@
+import { linkedHarnesses } from "../bridge/inside/links.ts";
 import { basename, dirname, join } from "node:path";
 
 import { binaryName, collieBinary, HOST, type Host } from "../bridge/host.ts";
@@ -43,7 +44,7 @@ import { readReleaseTag, stampPackageJson, stampToml } from "../scripts/release-
 import { STAGING_LOG_LINES, STAGING_LOG_PREFIX, stagingLogPath } from "../bridge/staging-log.ts";
 import { manifestVersionFrom, readBuildInfo } from "../bridge/version.ts";
 import { type BuildDeps, cmdBuild } from "./build.ts";
-import { logFilePath, systemdUserReachable } from "./lifecycle.ts";
+import { logFilePath, systemdUserSession } from "./lifecycle.ts";
 import {
   binaryLayout,
   type BinaryLayout,
@@ -76,6 +77,7 @@ import {
 } from "./sys.ts";
 import { tagRemote } from "./update-remote.ts";
 import { unitName } from "./unit.ts";
+import { insideOwnUnit } from "../bridge/systemd-user.ts";
 import {
   driveApply,
   HEALTH_POLL_MS,
@@ -380,7 +382,14 @@ export function majorVerdict(installed: string | null, fetched: string | null): 
   return b > a ? "crosses" : "same";
 }
 
-/** `--major` anywhere in the verb's argv. The flag IS the consent — there is no prompt (ADR 0020). */
+/**
+ * `--major` anywhere in the verb's argv. The flag IS the consent — there is no prompt (ADR 0020).
+ *
+ * Why a flag and never a prompt: a Herdr plugin action runs with no TTY, and the phone banner has no
+ * terminal at all. A confirm that only a shell can answer would make a major unreachable from the
+ * surface that announces it. A flag is answerable from both. `crew update` is the opposite case on
+ * purpose: it rebuilds another machine, so it asks for a human at a terminal and has no `--yes`.
+ */
 export function wantsMajor(args: readonly string[]): boolean {
   return args.includes("--major");
 }
@@ -1132,7 +1141,7 @@ function nudgeHooks(deps: UpdateDeps, binary: string): void {
   if (r.stdout.trim() === STATUSLINE_LAG_WORD) {
     deps.io.out(
       "note: your wrapped statusLine points at an older collie binary;" +
-        " run `collie hooks install claude --statusline` to re-point it.",
+        " run `collie hooks install claude` to re-point it.",
     );
     return;
   }
@@ -1208,6 +1217,26 @@ function syncSkill(deps: UpdateDeps, binary: string, nudgeWhenOff = true): void 
   for (const line of syncLines(result)) deps.io.out(line);
 }
 
+/** The first build that knows `collie harness sync` (M99 spec 09). An older one has no `harness` verb. */
+const HARNESS_SYNC_SINCE = "1.29.0";
+
+/**
+ * THE PARTS FOLLOW THE UPDATE (M99 spec 09). After the skill sync, the NEW binary runs `collie harness
+ * sync`: each linked harness's part is rewritten with that build's, never over a newer one. Only when a
+ * harness is linked, and only through a build that knows the verb (its `--version` is read first: an
+ * older one does not know `harness` and would print its usage error). A running session keeps its copy until it reloads.
+ * Nothing here fails the update: a failure prints one note.
+ */
+export function syncLinks(deps: Pick<UpdateDeps, "ctx" | "files" | "exec" | "io">, binary: string): void {
+  if (linkedHarnesses(deps.ctx.env, deps.ctx.home, deps.files).length === 0) return;
+  const said = deps.exec.capture(binary, ["--version"], SKILL_SYNC_TIMEOUT_MS, undefined, ITS_OWN_ROOT);
+  const version = /\d+\.\d+\.\d+/u.exec(said.stdout)?.[0];
+  if (!said.found || said.code !== EXIT.OK || version === undefined || compareSemver(version, HARNESS_SYNC_SINCE) < 0) return;
+  const r = deps.exec.capture(binary, ["harness", "sync"], SKILL_SYNC_TIMEOUT_MS, undefined, ITS_OWN_ROOT);
+  for (const line of r.stdout.split("\n")) if (line.trim() !== "") deps.io.out(line);
+  if (!r.found || r.code !== EXIT.OK) deps.io.out("note: harness sync did not run; run `collie harness sync`.");
+}
+
 /**
  * The second half of `update`, run FROM THE CODE THAT WAS JUST FETCHED. `build` re-runs the version
  * gate (a half-bumped release can't go live) and recompiles both the binary and `web/dist`;
@@ -1239,6 +1268,7 @@ export async function cmdApplyUpdate(deps: UpdateDeps, args: readonly string[] =
   // `build` just wrote this binary from the code we are running, so it is the new list, not ours.
   nudgeHooks(deps, collieBinary(deps.ctx.root, deps.host));
   syncSkill(deps, collieBinary(deps.ctx.root, deps.host));
+  syncLinks(deps, collieBinary(deps.ctx.root, deps.host));
   return EXIT.OK;
 }
 
@@ -1461,12 +1491,50 @@ function clockTime(ms: number): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+/**
+ * Refuse an in-place update that runs inside this instance's own service, before anything moves.
+ * `null` means the way is clear.
+ *
+ * The in-place path restarts the service from inside its own process tree (`_apply-update` → stop,
+ * then start). A process in the service's cgroup is stopped with it, between the two, so nothing ever
+ * runs the start: the 1.28.1 rehearsal (case d-B) left the service inactive (dead) that way. And when
+ * the user manager did not answer this process either, the restart took the unsupervised tier, started
+ * a second bridge that died on the port the service still held, and the run still recorded `done`
+ * (cases d1, d2). Both were a `setsid` runner the bridge started inside its own unit; the bridge now
+ * refuses that launch (`updateLaunchRefusal`), and this is the same rule at the second door, so any
+ * other way into the unit's cgroup fails here, loudly, instead of after the build.
+ *
+ * Only the instance's OWN unit counts (`insideOwnUnit` says why): the detached runner's transient unit
+ * (`collie-api-update-<stamp>.service`) and an operator's shell are outside it, and update as before.
+ * The record ends `idle` with the reason, the shape {@link handOff}'s refusal writes, so a phone that
+ * started this run reads why instead of the previous run's `done`.
+ */
+function refuseInsideOwnUnit(deps: UpdateDeps, runId: string | null, from: string | null): number | null {
+  if (deps.host.platform !== "linux") return null;
+  const unit = unitName(deps.ctx.instance);
+  if (!insideOwnUnit(deps.files.read("/proc/self/cgroup"), unit)) return null;
+  const reason = `the update cannot run from inside ${unit}.service: its restart would stop the update with the service`;
+  try {
+    const now = deps.now();
+    const begun = reduce(idleRun(now), { kind: "begin", from, to: null, pid: deps.pid, runId }, now);
+    writeRun(deps.files, deps.ctx.stateDir, reduce(begun, { kind: "abort", reason }, now));
+  } catch {
+    /* a record nobody could write is a record the phone reads as absent; the refusal still stands */
+  }
+  deps.io.err(`error: ${reason}.`);
+  deps.io.err("       Nothing was changed. Run `collie update` in a shell on this machine.");
+  return EXIT.FAIL;
+}
+
 /** The in-place path: advance the checkout where it stands, then build and restart from it. */
 async function updateInPlace(deps: UpdateDeps, args: readonly string[]): Promise<number> {
   // Read BEFORE the advance rewrites the manifest — this is the version being left behind, and it is
   // the only moment it is still on disk. `handOff`'s callers get theirs from the `versions/` layout;
   // an in-place checkout has no previous directory to name, so the manifest is the whole record of it.
   const from = installedVersion(deps);
+  // Before the fetch, so a refusal leaves the checkout exactly where it is. See {@link refuseInsideOwnUnit}.
+  const inside = refuseInsideOwnUnit(deps, wantsRunId(args), from);
+  if (inside !== null) return inside;
   // The run's real start, for the record written at the end of it. Everything below this line is
   // the run: the fetch, the advance, the build, the restart.
   const startedAt = deps.now();
@@ -3226,15 +3294,22 @@ function handOff(
   const staging = reduce(reduce(idleRun(now), begin, now), { kind: "stage" }, now);
   writeRun(deps.files, deps.ctx.stateDir, staging);
 
+  // One probe, two answers from it: whether the systemd tier may be taken, and — when the manager
+  // was reachable only through the derived session dir — the variables the `systemd-run` CLIENT needs
+  // to find that same bus. The client is not a unit: `--setenv` cannot help it, and `runnerEnv` only
+  // forwards what this process already carries (#194).
+  const session = systemdUserSession(deps.exec, deps.ctx.env);
   const plan = launchPlan({
     host: deps.host,
     binary: runnerBinary(deps),
     args: applyArgv({ ...a, handoff: deps.pid }),
     unit: unitName(deps.ctx.instance),
     stamp: now.toString(36),
-    hasSystemdRun: deps.exec.which("systemd-run") !== null && systemdUserReachable(deps.exec, deps.ctx.env),
+    hasSystemdRun: deps.exec.which("systemd-run") !== null && session.reachable,
     hasSetsid: deps.exec.which("setsid") !== null,
+    env: deps.ctx.env,
   });
+  const runnerEnvironment = { ...runnerEnv(deps.ctx.env), ...session.envAdd };
   const logPath = logFilePath(deps.ctx.configDir, deps.ctx.instance);
   // A handoff that did not happen is a FAILURE, printed and recorded. Without this branch the record
   // sits at `staging` until the staleness rule reads it as `interrupted` ten minutes later, the phone
@@ -3255,9 +3330,16 @@ function handOff(
     // the whole guarantee. The runner is then in a unit of its own, and this process may exit —
     // which, as the main process of a service, is exactly what used to kill the client mid-flight
     // (`Exec.spawnDetached`, and ADR 0037).
+    //
+    // The cause is the launch, not `systemd-run`: `detached: true` gives a child a new SESSION, never
+    // a new cgroup, so the client stays in the caller's cgroup until it exits, and under the default
+    // `KillMode=control-group` a main process that exits takes the cgroup with it. Two narrower fixes
+    // were declined: `KillMode=process` on the launching unit fixes only the path that sets it, keeps
+    // the fragile shape and orphans build children; a poll loop on the runner unit costs more code and
+    // needs a timeout of its own, when the client's exit code already is the manager's answer.
     const client = deps.exec.runLogged(plan.command, {
       cwd: layout.installRoot,
-      env: runnerEnv(deps.ctx.env),
+      env: runnerEnvironment,
       logPath,
       timeoutMs: HANDOFF_CONFIRM_MS,
     });
@@ -3283,7 +3365,7 @@ function handOff(
     }
     const pid = deps.exec.spawnDetached(plan.command, {
       cwd: layout.installRoot,
-      env: runnerEnv(deps.ctx.env),
+      env: runnerEnvironment,
       logPath,
     });
     if (pid === null) {
@@ -3439,6 +3521,7 @@ async function runApply(deps: UpdateDeps, a: ApplyArgs): Promise<number> {
     deps.io.out(`✓ ${verb} to ${a.version === "" ? a.to : a.version}`);
     nudgeHooks(deps, collieBinary(layout.currentLink, deps.host));
     syncSkill(deps, collieBinary(layout.currentLink, deps.host));
+    syncLinks(deps, collieBinary(layout.currentLink, deps.host));
     return EXIT.OK;
   }
   if (run.state === "rolled-back") {

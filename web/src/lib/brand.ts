@@ -12,7 +12,9 @@ export interface BrandInfo {
   readonly hideMux: boolean;
 }
 
-export const BRAND: BrandInfo = __BRAND__;
+// Outside a vite build (a Playwright spec that imports app code, such as the sync skill's shots) nothing
+// defines the global, and that runner reads the stock build.
+export const BRAND: BrandInfo = typeof __BRAND__ === "undefined" ? { shortName: null, hideMux: false } : __BRAND__;
 
 /** The word the header prints over "on <mux>". A name, not a translation. */
 export const BRAND_WORD = BRAND.shortName ?? "Collie";

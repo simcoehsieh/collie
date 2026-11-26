@@ -1,6 +1,7 @@
 import { apiError } from "../error-codes.ts";
 import type { JsonObject, JsonValue } from "../json.ts";
 import { MASK_VERSION } from "../redact.ts";
+import { REASON_HEADER, REFUSED_BY_HEADER, isRefusalReason, withRefusal, type RefusalReason } from "../refusal.ts";
 import { MAX_UPLOAD_OVERHEAD, uploadTooLarge } from "../uploads.ts";
 import { DEVICE_HEADER, encodeDeviceHeader } from "./admission.ts";
 import { LEAD_ROW_HEADER, LEAD_ROW_MARK } from "./launcher-rows.ts";
@@ -9,12 +10,15 @@ import {
   type CrewParams,
   type PeerFailure,
   type PeerOutcome,
+  CREATE_WRITE_BUDGET_MS,
   PANE_READ_BUDGET_MS,
   PANE_WRITE_BUDGET_MS,
   WORKTREE_WRITE_BUDGET_MS,
   WRITE_BUDGET_MS,
 } from "./peer-client.ts";
 import { HOST_PARAM, type PeerState } from "./registry.ts";
+import { BodyRefused, wholeDeadlineMs } from "./guarded-body.ts";
+import type { CrewRequestInit } from "./transport.ts";
 
 // The LEAD side of a per-pane request: `?host=laptop` came in, the pane lives on the laptop, so the
 // request is forwarded over the crew link and the laptop's answer is handed back (CREW_PROTOCOL.md
@@ -51,20 +55,45 @@ import { HOST_PARAM, type PeerState } from "./registry.ts";
  *
  * The mapping is the identity minus the `/api/` prefix — `/api/pane/w1:p1/reply` →
  * `pane/w1:p1/reply` — because §5's peer table IS the phone's route table re-exposed 1:1. The
- * allowlist below is therefore the whole of the federation-visible surface, and everything §5
- * excludes (`subscribe`, `notifications/*`, `update/check`, `config`, `snapshot`) is excluded here
- * by simply not appearing: push subscriptions live on the lead, notification policy is one crew-wide
+ * allowlist below, with its GET-only half ({@link FORWARDABLE_GET_ONLY}, which needs `method`), is
+ * therefore the whole of the federation-visible surface, and everything §5 excludes (`subscribe`,
+ * `notifications/*`, `update/check`, `config`, `snapshot`) is excluded here by simply not appearing: push subscriptions live on the lead, notification policy is one crew-wide
  * setting, update checking is per-machine, and `snapshot` is merged rather than proxied.
  *
  * The pane id is carried through **verbatim, still percent-encoded**: it is a Herdr pane id on the
  * peer's registry and never a path on anybody's disk, and re-encoding it here is how `w1:p1` on the
  * lead would quietly become something else on the peer.
  */
-export function crewRouteFor(pathname: string): string | null {
+export function crewRouteFor(pathname: string, method?: string): string | null {
   if (!pathname.startsWith("/api/")) return null;
   const route = pathname.slice("/api/".length);
-  return FORWARDABLE.some((re) => re.test(route)) ? route : null;
+  return crosses(route, method) ? route : null;
 }
+
+/**
+ * Whether `route` crosses the link for `method`: any route of {@link FORWARDABLE}, and a route of
+ * {@link FORWARDABLE_GET_ONLY} for a GET only. No method (a caller that does not say) is never a GET,
+ * so the GET-only routes stay closed to it.
+ */
+function crosses(route: string, method: string | undefined): boolean {
+  if (FORWARDABLE.some((re) => re.test(route))) return true;
+  return method === "GET" && FORWARDABLE_GET_ONLY.some((re) => re.test(route));
+}
+
+/**
+ * The routes that cross the link for a GET and for nothing else, on both sides: the lead forwards no
+ * other method on them ({@link crewRouteFor}), and the member's peer surface dispatches no other method
+ * on them ({@link apiPathFor}). The same local path also takes writes the crew link must never carry.
+ */
+const FORWARDABLE_GET_ONLY: readonly RegExp[] = [
+  // Accounts (M101 spec 06): `GET /api/accounts` is the list of the member's OWN accounts, read where the
+  // folders are, so the pick in New shows the chosen machine's accounts. Only the list crosses. The add
+  // (`POST /api/accounts`) and the remove (`POST /api/accounts/remove`) stay on the machine that answers
+  // the phone: the lead refuses them `route_not_federated`, and a member's surface answers them 404. A
+  // member that predates it (1.28.x) answers 404 too, which the phone reads as "no accounts here" and
+  // hides the pick, as on a Windows member, which answers its own 404 `accounts.unavailable`.
+  /^accounts$/,
+];
 
 /**
  * The route grammars, mirroring `PANE_ROUTE` / `TAB_ACTION_ROUTE` in bridge/server.ts one-for-one.
@@ -84,7 +113,13 @@ const FORWARDABLE: readonly RegExp[] = [
   // the same literal in server.ts — each is answered by the member that owns the pane (its screen, its
   // journal, its launchers), so each rides the link exactly as `reply` does. `changes`, `chat` and
   // `files` are upstream's.
-  /^pane\/[^/]+(?:\/(?:reply|keys|upload|close|rename|history|chat|changes|files|focus|answer|send|abort|clear|action|diff|file|shot|probe|handoff|model))?$/,
+  // `pins` (M90): the pins of the pane's session live on the machine that owns the pane. A GET lists them
+  // (a read), a POST pins a block and a DELETE drops one (writes). Additive-optional the same way.
+  // `held` (issue 740): the Cancel or Dismiss on a queued row, a WRITE (`DELETE`) to the member whose hold
+  // queue keeps the row. Additive-optional the same way: a member that predates it answers 404.
+  // `arrived` (M102), the person's "It arrived" on a send Collie cannot tell, a WRITE to the member whose store
+  // keeps the receipt; additive-optional, a member that predates it answers 404.
+  /^pane\/[^/]+(?:\/(?:reply|keys|upload|close|rename|history|chat|changes|files|focus|answer|send|abort|clear|action|pins|held|arrived|diff|file|shot|probe|handoff|model))?$/,
   // One picture under the Files root, as bytes (ADR 0090): off the disk of the member that owns the
   // pane or the space, like the Files read it sits beside. Mirrors `PANE_FILES_IMAGE_ROUTE` and
   // `WORKSPACE_FILES_IMAGE_ROUTE` in bridge/server.ts one-for-one. Additive-optional (§7.1).
@@ -114,6 +149,11 @@ const FORWARDABLE: readonly RegExp[] = [
   // `unsupported` through its own route, as a launch does.
   /^worktree$/,
   /^worktree\/plan$/,
+  // The "Worktree folder" setting (ADR 0093, note of 2026-11-13): one per machine, so a `?host=` read or
+  // write reaches the member whose disk the folder is on. Additive-optional (§7.1): a member that
+  // predates it answers 404.
+  /^worktree\/folder$/,
+  /^worktree\/folder\/set$/,
   // The Changes view asked by workspace (ADR 0065): read-only git over the folder of a space that
   // lives on ONE member, so a `?host=` call is proxied like `pane/:id/changes`. Mirrors
   // `WORKSPACE_CHANGES_ROUTE` in bridge/server.ts one-for-one.
@@ -158,6 +198,11 @@ const FORWARDABLE: readonly RegExp[] = [
   // `history` (CREW_PROTOCOL.md §9.1). The hash is matched as an opaque segment, mirroring
   // `BLOB_ROUTE` in bridge/server.ts one-for-one — `forward.test.ts` pins that correspondence.
   /^blobs\/[^/]+$/,
+  // A project picture (ADR 0160) is bytes on ONE machine's disk, named by a `collie.toml` there, so a
+  // `?host=` read is proxied byte for byte like a blob. Mirrors `PROJECT_PICTURE_ROUTE` in
+  // bridge/server.ts one-for-one. Additive-optional (§7.1): a member that predates it answers 404, and
+  // an older member sends no `picture` on its panes at all, so the phone never asks it.
+  /^project-picture\/[^/]+$/,
   // A durable program's own history (M53 spec 11): the program runs on ONE member, so its conversation list,
   // the items of one and a reopen are asked of that member. The list and the items are reads; a reopen is a
   // WRITE. Mirrors `DURABLE_CONVERSATIONS_ROUTE` and `DURABLE_CONVERSATION_ROUTE` in bridge/server.ts
@@ -169,6 +214,15 @@ const FORWARDABLE: readonly RegExp[] = [
   // `pane/:id/history` (CREW_PROTOCOL.md §9.1). The pane and the path ride the QUERY, which
   // `forwardParams` carries through untouched, so the grammar is an exact path and nothing else.
   /^preview\/file$/,
+  // A session's walky talky off switch (M89 spec 04): the flag lives on the member that owns the pane,
+  // which is the one that enforces it (§21), so a `?host=` set goes there. A WRITE: an idempotent set,
+  // and the pane rides in the body as `pane`. Additive-optional (§7.1): a member that predates it answers 404.
+  /^walky\/off$/,
+  // A tap on the hook hold card of a member's pane (M56 spec 12): one Answer to that member's ask, by id.
+  // A WRITE to the member whose ask book minted the id, which answers it through its own `/api/ask/<id>`
+  // with its own gate, audit and hash check; the pane rides in the body as `pane`. Mirrors `ASK_ROUTE` in
+  // bridge/server.ts one-for-one. Additive-optional (§7.1): a member that predates it answers 404.
+  /^ask\/[^/]+$/,
 ];
 
 /**
@@ -177,7 +231,7 @@ const FORWARDABLE: readonly RegExp[] = [
  * by pane or by space. A picture (`files/image`) and a blob are bytes, never text, and stay byte for
  * byte, and so does every write's answer.
  */
-export type TextAnswer = "pane" | "history" | "chat" | "changes" | "files" | "sent";
+export type TextAnswer = "pane" | "history" | "chat" | "changes" | "files" | "sent" | "pins";
 
 /** Which {@link TextAnswer} a crew route answers with, or `null` for a route whose answer is not text. */
 export function textAnswerOf(route: string): TextAnswer | null {
@@ -190,6 +244,8 @@ export function textAnswerOf(route: string): TextAnswer | null {
   if (/^durable\/conversation\/[^/]+\/items$/.test(route)) return "history";
   // Sent's lines are what a person typed (ADR 0107): masked again on the lead, as every other text.
   if (route === "sent") return "sent";
+  // A pin is a copy of what a session said (M90): its list and its one pin are masked again on the lead.
+  if (/^pane\/[^/]+\/pins$/.test(route)) return "pins";
   return null;
 }
 
@@ -225,9 +281,13 @@ function isPaneRead(
   );
 }
 
-/** The inverse of {@link crewRouteFor}, for the peer dispatching a crew route into its own routes. */
-export function apiPathFor(route: string): string | null {
-  return FORWARDABLE.some((re) => re.test(route)) ? `/api/${route}` : null;
+/**
+ * The inverse of {@link crewRouteFor}, for the peer dispatching a crew route into its own routes. The
+ * peer passes the request's method, so a GET-only route ({@link FORWARDABLE_GET_ONLY}) is dispatched
+ * for a GET alone, whatever the lead sent.
+ */
+export function apiPathFor(route: string, method?: string): string | null {
+  return crosses(route, method) ? `/api/${route}` : null;
 }
 
 /**
@@ -244,11 +304,33 @@ export interface LeadMerge {
   answer(member: Response): Promise<Response>;
 }
 
+/**
+ * The request a {@link LeadMerge} asks the member with: a new GET on the merge's own URL that keeps the
+ * phone's signal, so a phone that goes away aborts the member's read too (review round 9).
+ */
+export function mergeAskRequest(askUrl: URL, req: Request): Request {
+  return new Request(askUrl, { method: req.method, signal: req.signal });
+}
+
 /** A forwarded read (proxied byte-for-byte, §9.1) or a forwarded write (§10.3, §12). */
 export type ForwardKind = "read" | "write";
 
 /** A pane's walky talky route: a GET there is the pane's list, a POST is a message (§21). */
 const WALKY_ROUTE = /^pane\/[^/]+\/walky$/;
+
+/** An answer to one ask by id (M56 spec 12): `ask/<id>`, a write whose pane rides in the body. */
+const ASK_ROUTE = /^ask\/[^/]+$/;
+
+/** The largest ask answer body the lead reads for its audit line's pane ({@link askPaneOf}). */
+export const ASK_BODY_READ_MAX = 4096;
+
+/** A pane's pins route: a GET is the list, a POST pins a block and a DELETE drops one (M90). */
+const PINS_ROUTE = /^pane\/[^/]+\/pins$/;
+
+/** Whether a request on `route` is the GET of a pane's pins, the one read on that route. */
+function isPinsList(route: string, method: string | undefined): boolean {
+  return method === "GET" && PINS_ROUTE.test(route);
+}
 
 /** Whether a request on `route` is the GET of a pane's walky talky list, the one read on that route. */
 function isWalkyList(route: string, method: string | undefined): boolean {
@@ -260,17 +342,22 @@ function isWalkyList(route: string, method: string | undefined): boolean {
  * READ despite being an action segment — it only ever reads a log off disk — and everything else with
  * an action segment types into or restructures a terminal.
  *
- * `method` matters for one route only, `pane/<id>/walky`, where a GET is the pane's list and a POST is
- * a message. Absent, the route is judged as the write it was first added as.
+ * `method` matters for two routes, `pane/<id>/walky` and `pane/<id>/pins`, where a GET is the pane's list
+ * and anything else writes. Absent, the route is judged as the write it was first added as.
  */
 export function forwardKind(route: string, method?: string): ForwardKind {
   // A pane's walky list changes nothing on the member (§21): a read like `chat`, on the poll path, so
   // it is attempted against a stale member too and never refused before it is tried (§10.3).
   if (isWalkyList(route, method)) return "read";
+  // A pane's pins list changes nothing on the member (M90): a read, tried against a stale member too.
+  // Pinning and unpinning write that member's pins file, so they stay writes.
+  if (isPinsList(route, method)) return "read";
   // A GET that changes nothing, exactly like `pane/:id/history` — attempted even against a member
   // this lead has not heard from in a while, never refused before it is tried (§10.3's "a READ to a
   // dead member is still attempted").
   if (route === "launchers") return "read";
+  // The member's accounts list (M101 spec 06) changes nothing there: a read, tried against a stale member too.
+  if (route === "accounts") return "read";
   // The line check is a POST that changes nothing: attempted even against a stale member, never refused
   // before it is tried (§10.3).
   if (route === "launch/check") return "read";
@@ -286,12 +373,17 @@ export function forwardKind(route: string, method?: string): ForwardKind {
   if (route === "folders/browse") return "read";
   // The worktree plan reads git on the member and creates nothing (ADR 0126): a read, like the browser.
   if (route === "worktree/plan") return "read";
+  // The setting's read changes nothing; its set writes that member's file.
+  if (route === "worktree/folder") return "read";
+  if (route === "worktree/folder/set") return "write";
   // A blob read serves a file off the owning member's disk and changes nothing there — the same
   // shape as `pane/:id/history`, and attempted against a stale member for the same reason (§10.3).
   if (route.startsWith("blobs/")) return "read";
   // FORK: a preview serves a page off the owning member's disk and changes nothing there — a blob by
   // another name, and attempted against a stale member for the same reason (§10.3).
   if (route === "preview/file") return "read";
+  // A project picture is a file off the member's disk too, changed by nothing: a read like a blob.
+  if (route.startsWith("project-picture/")) return "read";
   // A workspace's Changes list is the pane route's `changes`, asked by space: a read. Its Files view
   // too: it needs an authorised device on the member (ADR 0083), but it changes nothing, so it is
   // attempted against a stale member and rides the read budget like any other read.
@@ -312,15 +404,32 @@ export function forwardKind(route: string, method?: string): ForwardKind {
 /** `pane/<id>`: the read of one pane's screen, the one read whose member-side work can outlast a poll. */
 const PANE_SCREEN_ROUTE = /^pane\/[^/]+$/;
 
+/** The routes that make a pane: a launch, a tab, a space. Each carries its own request id. */
+const CREATE_ROUTES: ReadonlySet<string> = new Set(["launch", "tab", "workspace"]);
+
+/**
+ * Whether a forwarded route's answer STREAMS on to the phone: a blob, a file's picture, a project picture.
+ * Such a download has the idle limit and the long total one (guarded-body.ts, `STREAM_DEADLINE_MS`), as a
+ * big honest file on a slow link must pass. Every other
+ * forwarded answer is read in full before it is of any use (the lead masks or merges it, or the phone
+ * parses it whole), and ends by a total deadline (guarded-body.ts, `wholeDeadlineMs`).
+ */
+export function streamsToPhone(route: string): boolean {
+  return route.startsWith("blobs/") || route.startsWith("project-picture/") || /^(?:pane|workspace)\/[^/]+\/files\/image$/.test(route);
+}
+
 /**
  * The explicit budget a forwarded request dials on: {@link PANE_WRITE_BUDGET_MS} for a write to a pane (a send on a
  * herdr-core member costs about 6.4 s), {@link WORKTREE_WRITE_BUDGET_MS} for a worktree create (git and a new
- * space), {@link WRITE_BUDGET_MS} for every other write, {@link PANE_READ_BUDGET_MS}
+ * space), {@link CREATE_WRITE_BUDGET_MS} for a launch, a tab or a space create (the member's own waits sum
+ * to more than 5 s), {@link WRITE_BUDGET_MS} for every other write, {@link PANE_READ_BUDGET_MS}
  * for a pane's screen read, none for every other read (the transport's own poll budget and bootstrap credit).
  */
 export function budgetOf(kind: ForwardKind, route: string): number | undefined {
   if (kind === "write" && route === "worktree") return WORKTREE_WRITE_BUDGET_MS;
-  if (kind === "write") return route.startsWith("pane/") ? PANE_WRITE_BUDGET_MS : WRITE_BUDGET_MS;
+  if (kind === "write" && CREATE_ROUTES.has(route)) return CREATE_WRITE_BUDGET_MS;
+  // An ask answer may walk a dialog with keys on the member (ASK_LOCK_MS), so it dials on a pane write's budget.
+  if (kind === "write") return route.startsWith("pane/") || ASK_ROUTE.test(route) ? PANE_WRITE_BUDGET_MS : WRITE_BUDGET_MS;
   return PANE_SCREEN_ROUTE.test(route) ? PANE_READ_BUDGET_MS : undefined;
 }
 
@@ -345,11 +454,17 @@ export function forwardPaneId(route: string): string | undefined {
 export function forwardAuditAction(route: string, method?: string): string | null {
   // The pane's walky list is a read, audited on neither side (§21).
   if (isWalkyList(route, method)) return null;
+  // The pins list is a read too (M90). A pin or an unpin is audited `pins` here, and the member writes
+  // `pin.add` or `pin.remove` for the same event: the lead's line names the route, the member's the act.
+  if (isPinsList(route, method)) return null;
   if (route === "tab") return "tab.create";
   if (route === "workspace") return "workspace.create";
   // The member's own create writes `worktree.create`; its plan is a read.
   if (route === "worktree") return "worktree.create";
   if (route === "worktree/plan") return null;
+  // The member writes the same line for the setting's write; its read is a read.
+  if (route === "worktree/folder") return null;
+  if (route === "worktree/folder/set") return "worktree.folder";
   // `launch` writes either `workspace.launch` or `tab.launch`, decided by the body a route string
   // alone can't see — this generic name is the LEAD's own line about the forward (§12's "plus the
   // target host"), and the peer's own audit line is the accurate record of which one ran.
@@ -358,6 +473,9 @@ export function forwardAuditAction(route: string, method?: string): string | nul
   if (route === "launch/recent/remove") return "launch.recent.remove";
   if (route === "launch/recent/clear") return "launch.recent.clear";
   if (route === "launchers" || route === "launch/check") return null;
+  // The accounts list is a read, audited on neither side, and its rows (an email among them) are the
+  // member's: the lead writes no line about them (M101 spec 06).
+  if (route === "accounts") return null;
   // The member writes the same two names for Sent's writes (ADR 0107); its list is a read.
   if (route === "sent/remove") return "sent.remove";
   if (route === "sent/clear") return "sent.clear";
@@ -365,10 +483,20 @@ export function forwardAuditAction(route: string, method?: string): string | nul
   if (route === "folders" || route === "folders/star" || route === "folders/browse") return null; // reads, and a preference
   if (route.startsWith("blobs/")) return null; // a read
   if (route === "preview/file") return null; // a read (FORK)
+  if (route.startsWith("project-picture/")) return null; // a read
   if (isWorkspaceRead(route)) return null; // a read
   if (route.startsWith("durable/")) return route.endsWith("/reopen") ? "durable.reopen" : null; // the list and the items are reads
   if (route.startsWith("tab/")) return route.endsWith("/close") ? "tab.close" : "tab.rename";
   if (route.startsWith("space/")) return "space.rename";
+  // The member writes the same name for the switch (bridge/server.ts `walkyOffRoute`).
+  if (route === "walky/off") return "walky.off";
+  // The member writes `ask` for the answer (bridge/server.ts `askRoute`), so the lead's line names the same act.
+  if (ASK_ROUTE.test(route)) return "ask";
+  // The member writes `send-cancel` for the Cancel or Dismiss on a queued row (bridge/server.ts
+  // `heldCancelRoute`, issue 740), so the lead's line names the same act. Only a DELETE is one.
+  if (/^pane\/[^/]+\/held$/.test(route)) return method === undefined || method === "DELETE" ? "send-cancel" : null;
+  // The member writes `send-arrived` for the person's "It arrived" (bridge/server.ts `arrivedRoute`, M102).
+  if (/^pane\/[^/]+\/arrived$/.test(route)) return "send-arrived";
   const action = route.split("/")[2];
   if (isPaneRead(action)) return null; // reads, and a read is audited on neither side
   // close, rename and focus namespace themselves on the peer's own handler; the rest stay bare.
@@ -405,7 +533,37 @@ export type ForwardAuditEntry = {
   paneId?: string;
   session?: string;
   outcome: string;
+  /**
+   * The refusal's reason code (bridge/refusal.ts, M102 spec 14), when the forward was refused or its
+   * outcome is unknown: on the lead before or after the dial (`by: "lead"`), or the member's own code
+   * from its `x-collie-reason` header (`by: "member"`). Absent for a write that went through.
+   */
+  reason?: RefusalReason;
+  by?: "lead" | "member";
 };
+
+/** One forward row's detail: what the lead learned, and who refused and why. A type, so it is an `AuditDetail`. */
+export type ForwardAuditDetail = {
+  forwarded: string;
+  by?: "lead" | "member";
+  reason?: RefusalReason;
+};
+
+/** The audit detail of one forward row: what the lead learned, and who refused and why when one did. */
+export function forwardAuditDetail(entry: ForwardAuditEntry): ForwardAuditDetail {
+  const detail: ForwardAuditDetail = { forwarded: entry.outcome };
+  if (entry.reason !== undefined) {
+    detail.by = entry.by ?? "lead";
+    detail.reason = entry.reason;
+  }
+  return detail;
+}
+
+/**
+ * The version a member last reported, on the lead's refusals for its version (M102 spec 14 decision 4),
+ * in the header the phone reads beside the reason. Absent when the member reported none.
+ */
+export const MEMBER_VERSION_HEADER = "x-collie-member-version";
 
 /**
  * The headers a forwarded request carries. An allowlist, not a copy: a browser's `cookie`,
@@ -417,21 +575,17 @@ export type ForwardAuditEntry = {
  *   host's own ledger (.adr/0003). The lead marks nothing for a pane it does not own.
  * - `content-type` — carries the multipart boundary an upload cannot be re-assembled without (§13).
  *
- * **`accept-encoding: identity` is SET here, and the phone's own value is never forwarded.** The lead
- * asks the peer for identity bytes, so the body it holds and the body it re-emits are the same bytes.
- * Compression is **hop-local** (.adr/0023): this hop is plain, and {@link proxiedResponse} compresses
- * the lead→phone hop itself, on the phone's own `accept-encoding`.
+ * **The phone's `accept-encoding` is never forwarded, and the member hop's own is the dial's.** The
+ * dial (peer-client.ts) asks every member for gzip, and the runtime inflates it as a stream under the
+ * lead's size limit (guarded-body.ts, ADR 0161), so the body the lead holds is plain bytes. Compression
+ * is **hop-local**
+ * (ADR 0144 rule 10): {@link proxiedResponse} compresses the lead→phone hop itself, on the phone's own
+ * `accept-encoding`.
  *
- * Omitting the header is NOT enough, which is what this comment used to claim: Bun's `fetch` supplies
- * its own `accept-encoding: gzip, deflate, br, zstd` when the init carries none, so the peer gzips,
- * `fetch` transparently decompresses — and, unlike the spec's step, does **not** strip
- * `content-encoding: gzip` from the response headers. The lead then re-emitted a `gzip` header over
- * plain bytes and every peer pane rendered as "(no recent output)", because the phone's `fetch` threw
- * trying to inflate them. Setting `identity` explicitly (Bun passes it through unmodified) makes the
- * peer hop genuinely uncompressed; {@link PROXIED_RESPONSE_HEADERS} not carrying the peer's
- * `content-encoding` is the belt to this braces. The ETag is unaffected either way — it is hashed over
- * the pre-gzip body (`bridge/http-cache.ts`) — so what this costs is one tailnet hop's compression,
- * and what it buys is a header that describes the bytes.
+ * Bun leaves `content-encoding: gzip` and the packed `content-length` on the bytes it has already
+ * inflated. Before 0.32.0-beta.9 the lead re-emitted that header over plain bytes and every member pane
+ * rendered "(no recent output)", so {@link PROXIED_RESPONSE_HEADERS} carries neither.
+ * The ETag is unaffected either way: it is hashed over the pre-gzip body (`bridge/http-cache.ts`).
  *
  * `X-Crew-Device` is added here rather than on the client because it is a property of the PHONE's
  * request — the operator's device as the lead's own `deviceAuth()` resolved it (§12) — and the sweep
@@ -451,7 +605,7 @@ export function forwardHeaders(req: Request, device?: string | null): Headers {
   if (device !== null && device !== undefined && device !== "") {
     headers.set(DEVICE_HEADER, encodeDeviceHeader(device));
   }
-  headers.set("accept-encoding", "identity");
+  // No `accept-encoding` here: the dial sets it for every call (gzip, inflated by the runtime).
   return headers;
 }
 
@@ -459,8 +613,8 @@ export function forwardHeaders(req: Request, device?: string | null): Headers {
  * Response headers a proxied answer keeps. Everything else is the peer's business, not the phone's.
  *
  * **The peer's `content-encoding` is NOT on this list, because it describes the peer hop and not this
- * one.** By the time a peer's response is in hand the lead holds identity bytes — the hop asked for
- * identity, and anything the runtime compressed anyway it has already decompressed (see
+ * one.** By the time a peer's response is in hand the lead holds identity bytes: the dial inflated a
+ * gzip answer itself and dropped the member's `content-encoding` and `content-length` (see
  * {@link forwardHeaders}). Copying that header would describe bytes that no longer exist.
  *
  * Compression is not given up, it is **re-decided per hop** (.adr/0023): {@link proxiedResponse}
@@ -470,6 +624,9 @@ export function forwardHeaders(req: Request, device?: string | null): Headers {
  */
 const PROXIED_RESPONSE_HEADERS = [
   "content-type",
+  // A member's refusal code (bridge/refusal.ts): kept, so the phone reads the member's own reason.
+  // Its author header is NOT copied: the lead sets `x-collie-by: member` itself (`forwardToPeer`).
+  REASON_HEADER,
   "etag",
   "cache-control",
   "vary",
@@ -574,20 +731,40 @@ export function forwardError(
 export function refuseWriteBeforeAttempt(state: PeerState): Response | null {
   if (state.health === "reachable") return null;
   if (state.health === "incompatible") {
-    return forwardError(
-      "host_incompatible",
-      `host ${state.memberId} speaks a crew protocol this build cannot: ${state.reason ?? "version mismatch"}`,
-      503,
-      { host: state.memberId, lastSeenAt: state.lastSeenAt },
+    // The member's version, when it reported one, so the phone can say which Collie it runs (M102 spec 14).
+    const runs = state.version === null ? "" : ` (it runs Collie ${state.version})`;
+    const extra: JsonObject = { host: state.memberId, lastSeenAt: state.lastSeenAt };
+    if (state.version !== null) extra.memberVersion = state.version;
+    return withVersion(
+      withRefusal(forwardError("host_incompatible", `host ${state.memberId} speaks a crew protocol this build cannot${runs}: ${state.reason ?? "version mismatch"}`, 503, extra), "lead", "member_incompatible"),
+      state.version,
     );
   }
-  return forwardError(
+  return withRefusal(forwardError(
     "host_unreachable",
     `host ${state.memberId} is unreachable${state.lastSeenAt === null ? "" : ` (last seen ${new Date(state.lastSeenAt).toISOString()})`}` +
       `${state.reason === null ? "" : `: ${state.reason}`}`,
     503,
     { host: state.memberId, lastSeenAt: state.lastSeenAt },
-  );
+  ), "lead", "member_unreachable");
+}
+
+/** The response with {@link MEMBER_VERSION_HEADER} set when the version is known. */
+function withVersion(res: Response, version: string | null | undefined): Response {
+  if (version !== null && version !== undefined && version !== "") res.headers.set(MEMBER_VERSION_HEADER, version);
+  return res;
+}
+
+/**
+ * The reason code of a dial that failed (M102 spec 14): what the lead learned, as one code. A time-out
+ * is told apart from a broken link, so the record says whether the member was slow or gone.
+ */
+export function failureReason(failure: PeerFailure): RefusalReason {
+  if (failure.state === "incompatible") return "member_incompatible";
+  if (failure.state === "unreachable" && failure.attempted === false) return "link_refused";
+  if (failure.state === "unreachable" && failure.callerLeft === true) return "caller_left";
+  if (failure.state === "unreachable" && failure.timedOut === true) return "link_timeout";
+  return "link_lost";
 }
 
 /**
@@ -678,7 +855,7 @@ export type ForwardTransport = (
   link: CrewLink,
   route: string,
   params: CrewParams,
-  init: RequestInit,
+  init: CrewRequestInit,
   budgetMs?: number,
 ) => Promise<PeerOutcome<Response>>;
 
@@ -730,6 +907,11 @@ export interface ForwardDeps {
   readonly surfaceVersion?: number | null | undefined;
   /** Where a pane read that fails is logged ({@link MemberPaneReads}). Absent, nothing is logged. */
   readonly paneReads?: MemberPaneReads | undefined;
+  /**
+   * The lead's log, for an answer its own bounds cut off after the phone already had the status (a
+   * streamed body past its cap or silent past its idle limit). Absent, `console.log`.
+   */
+  readonly log?: ((line: string) => void) | undefined;
 }
 
 /**
@@ -752,16 +934,91 @@ export interface ForwardDeps {
  * mirror poll would then cost a full body. No
  * `content-length` is copied ({@link proxiedResponse}), so the new body is framed by its own length.
  */
-async function maskedAnswer(res: Response, answer: TextAnswer, mask: AnswerMask, memberId: string): Promise<Response> {
+/**
+ * `res` with its body watched: a body the lead's bounds cut off mid-stream (guarded-body.ts) calls `onCut`
+ * with the reason, so the audit line says the phone's `200` broke off, and the error goes on to the phone.
+ */
+function watchedBody(res: Response, onCut: (why: string) => void): Response {
+  if (res.body === null || res.body.locked) return res;
+  const reader = res.body.getReader();
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          const next = await reader.read();
+          if (next.done) controller.close();
+          else controller.enqueue(next.value);
+        } catch (err) {
+          onCut(err instanceof BodyRefused ? err.message : "the answer broke off");
+          controller.error(err);
+        }
+      },
+      cancel: (reason) => reader.cancel(reason),
+    },
+    { highWaterMark: 0 },
+  );
+  return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+}
+
+// ── ONE LARGE MASKED READ AT A TIME (round 16) ──────────────────────────────────────────────────
+// Masking a 32 MB answer peaks at about 390 MB (the parse is about 12 times the text). The mask itself
+// is synchronous, so two masks never overlap; what piles up is the reads, each holding its text. So a
+// masked answer that passes LARGE_MASKED_BYTES takes the lead's one large-read slot before it reads on,
+// and keeps it until its mask is done. Ordinary answers (a screen, a diff, a file, most History pages)
+// stay below it and never wait. A read that waits does so inside its own deadline and the phone's signal.
+
+/** The size past which a masked answer needs the large-read slot: 4 MB, at most about 50 MB at its mask. */
+export const LARGE_MASKED_BYTES = 4 * 1024 * 1024;
+let largeReadTail: Promise<void> = Promise.resolve();
+
+/** Wait for the large-read slot. Its release, or null when `wait` ended first (the slot is then given on). */
+async function largeReadSlot(wait: AbortSignal): Promise<(() => void) | null> {
+  const ahead = largeReadTail;
+  const { promise, resolve: free } = Promise.withResolvers<void>();
+  largeReadTail = promise;
+  // Never before the read ahead is done, so a waiter that gives up never lets two large reads overlap.
+  const release = () => void ahead.then(free);
+  const gaveUp = new Promise<false>((resolve) => {
+    if (wait.aborted) resolve(false);
+    wait.addEventListener("abort", () => resolve(false), { once: true });
+  });
+  if (await Promise.race([ahead.then(() => true), gaveUp])) return release;
+  release();
+  return null;
+}
+
+async function maskedAnswer(res: Response, answer: TextAnswer, mask: AnswerMask, memberId: string, wait: AbortSignal): Promise<Response> {
   if (res.status < 200 || res.status >= 300 || res.status === 204 || res.body === null) return res;
-  let raw: string;
+  let release: (() => void) | null = null;
   try {
-    raw = await res.text();
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let raw = "";
+    let seen = 0;
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      seen += next.value.length;
+      raw += decoder.decode(next.value, { stream: true });
+      if (release !== null || seen <= LARGE_MASKED_BYTES) continue;
+      release = await largeReadSlot(wait);
+      if (release === null) {
+        await reader.cancel("the lead was reading another large answer").catch(() => undefined);
+        return forwardError("host_unreachable", `host ${memberId}: the answer did not end in time`, 503, { host: memberId });
+      }
+    }
+    raw += decoder.decode();
+    return maskedResponse(res, answer, mask, memberId, raw);
   } catch (err) {
     return forwardError("host_unreachable", `host ${memberId}: the answer broke off (${String(err)})`, 503, {
       host: memberId,
     });
+  } finally {
+    release?.();
   }
+}
+
+function maskedResponse(res: Response, answer: TextAnswer, mask: AnswerMask, memberId: string, raw: string): Response {
+  // The mask parses the answer, and a parse costs about 90 bytes per value: a body of tiny values is
+  // refused before it, as one the mask could not read.
   const masked = mask(answer, raw);
   if (masked === null) {
     return forwardError(
@@ -825,6 +1082,12 @@ export const REPLY_OLD_MEMBER_TEXT = "that machine runs an older Collie and cann
  */
 export const SEND_OLD_MEMBER_DETAIL = "This machine runs an older Collie and cannot take a send from the phone yet. Update it from the Crew page.";
 
+/** {@link SEND_OLD_MEMBER_DETAIL} for a member whose version the lead knows (M102 spec 14 decision 4). */
+export function sendOldMemberDetail(version: string | null | undefined): string {
+  if (version === null || version === undefined || version === "") return SEND_OLD_MEMBER_DETAIL;
+  return `This machine runs Collie ${version}, which cannot take a send from the phone yet. Update it from the Crew page.`;
+}
+
 /**
  * The lead's answer to a text submit for a member with no Surface reader: the reply route's old
  * refusal for an old reader, and beside it, under `send`, a Send Protocol answer the phone reads (an
@@ -832,15 +1095,17 @@ export const SEND_OLD_MEMBER_DETAIL = "This machine runs an older Collie and can
  * carried no `send`, and the phone said "a body this phone cannot read". No receipt is stored: the
  * request never left the lead, and the phone's request id stays the phone's.
  */
-function oldMemberRefusal(requestId: string | null): Response {
+function oldMemberRefusal(requestId: string | null, version: string | null | undefined): Response {
   const receipt: JsonObject = { outcome: "refused" };
   if (requestId !== null) receipt.requestId = requestId;
-  const send: JsonObject = { receipt, offers: ["keys"], detail: SEND_OLD_MEMBER_DETAIL };
-  const refusal = { ok: false, textDelivered: false, ...apiError("reply.send_failed", { reason: REPLY_OLD_MEMBER_TEXT }), send };
-  return new Response(JSON.stringify(refusal), {
+  const send: JsonObject = { receipt, offers: ["keys"], detail: sendOldMemberDetail(version) };
+  const refusal: JsonObject = { ok: false, textDelivered: false, ...apiError("reply.send_failed", { reason: REPLY_OLD_MEMBER_TEXT }), send };
+  if (version !== null && version !== undefined && version !== "") refusal.memberVersion = version;
+  const res = new Response(JSON.stringify(refusal), {
     status: 200,
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
   });
+  return withVersion(withRefusal(res, "lead", "member_old"), version);
 }
 
 /**
@@ -854,6 +1119,53 @@ async function textSubmitId(req: Request): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * The pane an ask answer names in its body (`pane`), for the lead's own audit line, or undefined. Read
+ * from a clone like {@link textSubmitId}, so the original still streams to the member.
+ */
+async function askPaneOf(req: Request): Promise<string | undefined> {
+  // An answer is a few hundred bytes. A body that says or turns out to be past the cap is not parsed
+  // here: it still streams on whole, and the member's own parse refuses it, so the lead never holds
+  // more than the cap of it.
+  if (Number(req.headers.get("content-length") ?? 0) > ASK_BODY_READ_MAX) return undefined;
+  const reader = req.clone().body?.getReader();
+  if (reader === undefined) return undefined;
+  try {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > ASK_BODY_READ_MAX) return undefined;
+      chunks.push(value);
+    }
+    const body: JsonValue = JSON.parse(new TextDecoder().decode(Buffer.concat(chunks)));
+    if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
+    return typeof body.pane === "string" && body.pane !== "" && body.pane.length <= 256 ? body.pane : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    void reader.cancel().catch(() => undefined);
+  }
+}
+
+/**
+ * The ask route's own answer for a forwarded ask answer whose outcome the link cannot tell (§10.3): it
+ * went to the member and no reply came back, so it may have reached the hook. The phone reads
+ * `receipt.outcome: "unknown"` exactly as it reads the member's own unknown, in its own words, and it
+ * does not retry; neither does the lead. A 200 like every answer of the ask route, never a link error.
+ */
+export function askUnknownAnswer(route: string, why?: RefusalReason): Response {
+  const receipt: JsonObject = { askId: route.slice("ask/".length), outcome: "unknown", reason: "no_evidence" };
+  const res = new Response(JSON.stringify({ receipt }), {
+    status: 200,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  });
+  // The receipt keeps the ask route's own reason, which the phone reads; the link's code rides beside it.
+  return why === undefined ? res : withRefusal(res, "lead", why);
 }
 
 /**
@@ -881,7 +1193,7 @@ async function isTextSubmit(req: Request, route: string): Promise<boolean> {
  * function is called from inside the request path of the lead's only front door.
  */
 export async function forwardToPeer(req: Request, url: URL, deps: ForwardDeps): Promise<Response> {
-  const route = crewRouteFor(url.pathname);
+  const route = crewRouteFor(url.pathname, req.method);
   if (route === null) {
     // Not a federated route. Reached only if a caller wires a route into the host gate without
     // adding it to §5's table — a bug, answered legibly rather than by forwarding something the
@@ -894,7 +1206,27 @@ export async function forwardToPeer(req: Request, url: URL, deps: ForwardDeps): 
   const kind = forwardKind(route, req.method);
   if (kind === "write") {
     const refusal = refuseWriteBeforeAttempt(deps.state);
-    if (refusal !== null) return refusal;
+    if (refusal !== null) {
+      // The lead writes its own line for a write it refused before the dial, as for every forward it
+      // refuses: the phone shows the refusal's words, and the audit says why no forward followed the
+      // tap. Without it a tap refused here left no trace on either machine (2026-11-16).
+      const action = forwardAuditAction(route, req.method);
+      if (action !== null && deps.audit !== undefined) {
+        const entry: ForwardAuditEntry = {
+          action,
+          host: deps.link.memberId,
+          outcome: deps.state.health === "incompatible" ? "incompatible" : "refused",
+          reason: deps.state.health === "incompatible" ? "member_incompatible" : "member_unreachable",
+          by: "lead",
+        };
+        const paneId = forwardPaneId(route) ?? (ASK_ROUTE.test(route) ? await askPaneOf(req) : undefined);
+        const session = url.searchParams.get("session");
+        if (paneId !== undefined) entry.paneId = paneId;
+        if (session !== null) entry.session = session;
+        deps.audit(entry);
+      }
+      return refusal;
+    }
   }
 
   // A text reply to a member with no Surface reader (an older build) is refused here, before any dial:
@@ -904,15 +1236,18 @@ export async function forwardToPeer(req: Request, url: URL, deps: ForwardDeps): 
   // member, `forwarded: "old_member"`, so the audit says why no forward followed the tap.
   if (deps.surfaceVersion === null && (await isTextSubmit(req, route))) {
     if (deps.audit !== undefined) {
-      const entry: ForwardAuditEntry = { action: "reply", host: deps.link.memberId, outcome: "old_member" };
+      const entry: ForwardAuditEntry = { action: "reply", host: deps.link.memberId, outcome: "old_member", reason: "member_old", by: "lead" };
       const paneId = forwardPaneId(route);
       const session = url.searchParams.get("session");
       if (paneId !== undefined) entry.paneId = paneId;
       if (session !== null) entry.session = session;
       deps.audit(entry);
     }
-    return oldMemberRefusal(await textSubmitId(req));
+    return oldMemberRefusal(await textSubmitId(req), deps.state.version);
   }
+
+  // An ask answer names its pane in the body, not the route: read here, before the body streams on.
+  const askPane = ASK_ROUTE.test(route) ? await askPaneOf(req) : undefined;
 
   // §13: the size bound is enforced BEFORE forwarding as well as by the peer. A phone on cellular
   // must not spend its uplink twice — once to the lead, once to a peer that was always going to
@@ -946,7 +1281,14 @@ export async function forwardToPeer(req: Request, url: URL, deps: ForwardDeps): 
     if (kept === null) headers.delete("if-none-match");
     else headers.set("if-none-match", kept);
   }
-  const init: RequestInit & { duplex?: "half" } = { method: req.method, headers };
+  // The phone's own signal rides the dial: when the phone goes away, the member's read is aborted and its
+  // stream cancelled (review round 9). A write the member may have received still answers the phone
+  // `write_outcome_unknown`, the answer for any dial that ends before the member's headers.
+  const budget = budgetOf(kind, route);
+  // A large masked read waits its turn no later than its own whole deadline (`maskedAnswer`).
+  const maskWaitEnds = performance.now() + wholeDeadlineMs(budget);
+  const init: CrewRequestInit & { duplex?: "half" } = { method: req.method, headers, signal: req.signal };
+  if (!streamsToPhone(route)) init.bodyDeadlineMs = wholeDeadlineMs(budget);
   // The body is STREAMED, not buffered: an upload is up to 10 MB of multipart and the lead never
   // stores a copy of it (§13). Assigned, never conditionally spread: a bodyless method must carry
   // NEITHER key.
@@ -967,18 +1309,22 @@ export async function forwardToPeer(req: Request, url: URL, deps: ForwardDeps): 
     route,
     forwardParams(url),
     init,
-    budgetOf(kind, route),
+    budget,
   );
   const action = forwardAuditAction(route, req.method);
-  const paneId = forwardPaneId(route);
+  const paneId = forwardPaneId(route) ?? askPane;
   const session = url.searchParams.get("session");
-  const record = (result: string): void => {
+  const record = (result: string, refusal?: { readonly reason: RefusalReason; readonly by: "lead" | "member" }): void => {
     if (action === null || deps.audit === undefined) return;
     // Assigned, never conditionally spread: an absent pane/session must leave the key off the entry
     // rather than record it as `undefined`.
     const entry: ForwardAuditEntry = { action, host: deps.link.memberId, outcome: result };
     if (paneId !== undefined) entry.paneId = paneId;
     if (session !== null) entry.session = session;
+    if (refusal !== undefined) {
+      entry.reason = refusal.reason;
+      entry.by = refusal.by;
+    }
     deps.audit(entry);
   };
 
@@ -988,28 +1334,56 @@ export async function forwardToPeer(req: Request, url: URL, deps: ForwardDeps): 
       : classifyReadFailure(outcome, deps.link.memberId);
     // The lead's log records that it forwarded and what it learned — including "unknown", which is
     // the single most important line in this file to be able to find afterwards.
-    record(
+    const learned =
       outcome.state === "incompatible"
         ? "incompatible"
         : outcome.state === "unreachable" && outcome.attempted === false
           ? "refused"
-          : "unknown",
-    );
+          : "unknown";
+    // One code for what the lead learned (M102 spec 14): a time-out is no longer the bare `unknown`.
+    const why = failureReason(outcome);
+    record(learned, { reason: why, by: "lead" });
+    // An ask answer that may have landed comes back in the ask route's own shape, which the phone reads.
+    if (kind === "write" && learned === "unknown" && ASK_ROUTE.test(route)) return askUnknownAnswer(route, why);
     if (kind === "read" && paneId !== undefined) deps.paneReads?.record(deps.link.memberId, paneId, response.status, `${outcome.state}: ${outcome.reason}`);
-    return response;
+    return withRefusal(response, "lead", why);
   }
 
   // The peer answered. That is a receipt, and it is stamped before the body has been streamed on:
   // `receivedAt` is when the response landed on this lead, not when the phone finished reading it.
   deps.onExchange?.(outcome.receivedAt);
-  record(`http ${outcome.value.status}`);
+  // A member that refused says why in its own header (bridge/refusal.ts): the lead's line names it and the member.
+  const memberReason = outcome.value.headers.get(REASON_HEADER);
+  const memberRefusal = memberReason !== null && isRefusalReason(memberReason) ? { reason: memberReason, by: "member" as const } : undefined;
+  record(`http ${outcome.value.status}`, memberRefusal);
   if (kind === "read" && paneId !== undefined) deps.paneReads?.record(deps.link.memberId, paneId, outcome.value.status, "the member answered it");
+  // A streamed answer the lead's bounds cut off later gets a second audit line that says so (V3).
+  const status = outcome.value.status;
   const answered =
     answer === null || deps.mask === undefined
-      ? outcome.value
-      : withSaltedTag(await maskedAnswer(outcome.value, answer, deps.mask, deps.link.memberId));
-  // The phone's own `accept-encoding` — never the peer's, which was pinned to `identity` on the way
-  // out. Compression is decided once per hop (.adr/0023).
-  return proxiedResponse(answered, req.headers.get("accept-encoding"));
+      ? watchedBody(outcome.value, (why) => {
+          const log = deps.log ?? ((line: string) => console.log(line));
+          // The phone left first: its signal aborted the dial, so the cut is the phone's doing, not the
+          // link's. Its own words, in the audit line and the log.
+          if (req.signal.aborted) {
+            record(`http ${String(status)}, caller left`, { reason: "caller_left", by: "lead" });
+            log(`[crew] ${deps.link.memberId}: the phone left before the answer to ${route} ended (http ${String(status)})`);
+            return;
+          }
+          // The phone already has the status and the headers; its read now ends in an error. Both lines
+          // say so: the audit line of an audited route, and the lead's log for every route.
+          record(`http ${String(status)}, body cut: ${why}`, memberRefusal);
+          log(`[crew] ${deps.link.memberId}: the answer to ${route} broke off after http ${String(status)}: ${why}`);
+        })
+      : withSaltedTag(await maskedAnswer(outcome.value, answer, deps.mask, deps.link.memberId, AbortSignal.any([req.signal, AbortSignal.timeout(Math.max(0, maskWaitEnds - performance.now()))])));
+  // The phone's own `accept-encoding`, never the member hop's, which the dial set and inflated itself.
+  // Compression is decided once per hop (ADR 0144 rule 10, ADR 0161).
+  const proxied = proxiedResponse(answered, req.headers.get("accept-encoding"));
+  // The member's refusal, marked as the member's; a refused write also names the member's version.
+  if (memberRefusal !== undefined) proxied.headers.set(REFUSED_BY_HEADER, "member");
+  // A header that names no known code is not passed on: the phone reads only the list's codes.
+  else proxied.headers.delete(REASON_HEADER);
+  if (kind === "write" && outcome.value.status >= 400) withVersion(proxied, deps.state.version);
+  return proxied;
 }
 

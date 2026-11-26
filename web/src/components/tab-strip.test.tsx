@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { __resetOperatorCommands } from "@/lib/operator-config";
+import { __resetShortcutRegistry, runShortcutAction } from "@/lib/shortcuts/registry";
 import { server } from "@/test/setup";
 import { cn } from "@/lib/utils";
 import { TabStrip } from "./tab-strip";
@@ -145,7 +146,7 @@ describe("TabStrip", () => {
   // (`before:inset-y-0`), none carries a z-index or a reach below, and the scroller has no bottom
   // padding or negative bottom margin to extend a clip box under the row. The same goes for the
   // square "+" (`TAB_ROW_SQUARE_TAP_TARGET`).
-  it("keeps every hit box inside the 30px row, never over the content below", () => {
+  it("keeps every hit box inside the 44px row, never over the content below", () => {
     const { container } = render(
       <TabStrip
         workspaceId="w1"
@@ -200,7 +201,8 @@ describe("TabStrip", () => {
 
     const inactive = screen.getByRole("button", { name: "tab 2" });
     expect(inactive.className).toContain("text-muted-foreground");
-    expect(inactive.className).toContain("font-medium");
+    // The clear type on the phone (ADR 0171): regular weight off the open tab.
+    expect(inactive.className).toContain("font-normal");
     const inactiveBox = boxClasses(inactive);
     // No border and no radius at all: there is no box to reserve.
     expect(inactiveBox.filter((c) => /^(rounded|border)/.test(c))).toEqual([]);
@@ -308,10 +310,19 @@ describe("TabStrip — a tab with no name of its own", () => {
     );
 
   it("draws its position, in the lighter ink, as the button's own spoken name", () => {
-    strip("1");
+    widthClass.now = "medium";
+    const wide = strip("1");
     const tab = screen.getByRole("button", { name: "tab 1" });
     expect(visibleText(tab)).toBe("tab 1");
     expect(visibleText(tab.querySelector('[class*="text-muted-foreground"]')!)).toBe("tab 1");
+    wide.unmount();
+    // On the phone (the clear type, ADR 0171) the position takes the tab's own muted ink, the lightest ink that
+    // holds 4.5:1 there; the regular weight already sets it apart from the open tab.
+    widthClass.now = "compact";
+    strip("1");
+    const phone = screen.getByRole("button", { name: "tab 1" });
+    expect(phone.className).toMatch(/(?:^|\s)text-muted-foreground(?=\s|$)/);
+    expect(phone.querySelector('[class*="text-muted-foreground/70"]')).toBeNull();
     expect(tab.querySelector(".sr-only")).toBeNull();
   });
 
@@ -356,6 +367,35 @@ describe("TabStrip — long-press actions", () => {
     fireEvent.contextMenu(screen.getByRole("button", { name: "tab 2" }));
     expect(screen.getByRole("button", { name: "Rename" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close tab" })).toBeInTheDocument();
+  });
+
+  it("the open tab says its menu is open while the sheet stands, and the other tabs say nothing", async () => {
+    const user = userEvent.setup();
+    render(
+      <TabStrip
+        workspaceId="w1"
+        tabs={tabs}
+        agents={[]}
+        selected="w1:t2"
+        onSelect={vi.fn()}
+        onNewTab={vi.fn()}
+        onRenamed={vi.fn()}
+        onClosed={vi.fn()}
+      />,
+    );
+    const open = screen.getByRole("button", { name: "tab 2" });
+    const other = screen.getByRole("button", { name: "tab 1" });
+    expect(open).toHaveAttribute("aria-haspopup", "dialog");
+    expect(open).toHaveAttribute("aria-expanded", "false");
+    expect(open.className).toContain("aria-expanded:bg-(--state-open)");
+    expect(other).not.toHaveAttribute("aria-expanded");
+    await user.click(open);
+    expect(screen.getByRole("button", { name: "Rename" })).toBeInTheDocument();
+    expect(open).toHaveAttribute("aria-expanded", "true");
+    expect(other).not.toHaveAttribute("aria-expanded");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Rename" })).toBeNull());
+    expect(open).toHaveAttribute("aria-expanded", "false");
   });
 
   it("passes a saved copy to the sheet: a note in place of Rename and Close tab", () => {
@@ -862,6 +902,79 @@ describe("TabStrip new-tab on a program that offers starters", () => {
   });
 });
 
+// THE KEYBOARD (M108 spec 03): the shortcuts are a second path to the row's own controls, so each is
+// offered only where that control is: not on the space page's row (it has an "All" and no tab of its own
+// to step from), wrapping at the ends of the row, and not for a "+" the machine does not draw.
+describe("TabStrip shortcuts", () => {
+  afterEach(() => {
+    __resetShortcutRegistry();
+    // The last case declares a machine with no plus; the cases after this block must not inherit it.
+    __resetOperatorCommands();
+  });
+
+  function renderRow(selected: string | null, extra: { onSelect?: () => void; onNewTab?: () => void; allowAll?: boolean } = {}) {
+    const onSelect = vi.fn(extra.onSelect);
+    const onNewTab = vi.fn(extra.onNewTab);
+    render(<TabStrip workspaceId="w1" tabs={tabs} agents={[]} selected={selected} onSelect={onSelect} onNewTab={onNewTab} allowAll={extra.allowAll ?? false} />);
+    return { onSelect, onNewTab };
+  }
+
+  it("steps to the tab after and before, wrapping at the ends", () => {
+    const { onSelect } = renderRow("w1:t1");
+    expect(runShortcutAction("next_tab")).toBe(true);
+    expect(onSelect).toHaveBeenLastCalledWith("w1:t2");
+    expect(runShortcutAction("previous_tab")).toBe(true);
+    expect(onSelect).toHaveBeenLastCalledWith("w1:t2");
+  });
+
+  it("wraps from the last tab to the first and back", () => {
+    const { onSelect } = renderRow("w1:t2");
+    runShortcutAction("next_tab");
+    expect(onSelect).toHaveBeenLastCalledWith("w1:t1");
+  });
+
+  it("has no tab to step to when the space has one", () => {
+    render(<TabStrip workspaceId="w2" tabs={tabs} agents={[]} selected="w2:t1" onSelect={vi.fn()} onNewTab={vi.fn()} allowAll={false} />);
+    expect(runShortcutAction("next_tab")).toBe(false);
+    expect(runShortcutAction("previous_tab")).toBe(false);
+  });
+
+  it("opens a tab by its number, and does nothing for the open tab or a number past the row", () => {
+    const { onSelect } = renderRow("w1:t1");
+    runShortcutAction("switch_tab", 2);
+    expect(onSelect).toHaveBeenCalledWith("w1:t2");
+    onSelect.mockClear();
+    runShortcutAction("switch_tab", 1);
+    runShortcutAction("switch_tab", 7);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("makes a new tab the way the plus does", () => {
+    const { onNewTab } = renderRow("w1:t1");
+    expect(runShortcutAction("new_tab")).toBe(true);
+    expect(onNewTab).toHaveBeenCalledWith("w1");
+  });
+
+  it("offers nothing on the space page's row", () => {
+    const { onSelect, onNewTab } = renderRow(null, { allowAll: true });
+    for (const id of ["new_tab", "previous_tab", "next_tab", "switch_tab"] as const) expect(runShortcutAction(id, 1), id).toBe(false);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onNewTab).not.toHaveBeenCalled();
+  });
+
+  it("makes no tab where the machine draws no plus", async () => {
+    server.use(
+      http.get("/api/config", () =>
+        HttpResponse.json({ push: false, vapidPublicKey: "", mux: { name: "durable", capabilities: { createTab: false, starters: false }, unsupportedKeys: [], notes: {} } }),
+      ),
+    );
+    const { onNewTab } = renderRow("w1:t1");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "New tab" })).toBeNull());
+    expect(runShortcutAction("new_tab")).toBe(false);
+    expect(onNewTab).not.toHaveBeenCalled();
+  });
+});
+
 // THE FOLDER LOOK (theme word `tabs: folder`, lib/tab-look.ts). The plain look is pinned by every test
 // above; these pin what the word adds, that every tab keeps one box, and that plain stays plain.
 describe("TabStrip under the folder look", () => {
@@ -917,9 +1030,13 @@ describe("TabStrip under the folder look", () => {
     expect(cls).not.toMatch(/bg-background|shadow-|border-x-rule/);
   });
 
-  it("keeps the 30px tab, its hit box and the stable label", () => {
+  // FORK: the phone keeps its 30px row, so the folder look keeps its 6px of ground on the nav at every step
+  // (tab-strip.tsx `folderTop`); upstream's 44px phone row moves it into the tab group (ADR 0171).
+  it("keeps the phone's folder tab under its 6px of ground on the nav, and the stable label", () => {
     themeTabs.word = "folder";
     renderStrip();
+    expect(open().parentElement!.className).not.toMatch(/(?:^|\s)pt-1\.5(?=\s|$)/);
+    expect(screen.getByRole("navigation", { name: "Tabs" }).className).toMatch(/(?:^|\s)pt-1\.5(?=\s|$)/);
     for (const tab of [open(), other()]) {
       expect(tab.className).toMatch(/(?:^|\s)h-7\.5(?=\s|$)/);
       expect(tab.className).toMatch(/(?:^|\s)before:inset-y-0(?=\s|$)/);
@@ -941,11 +1058,79 @@ describe("TabStrip under the folder look", () => {
     for (const word of ["plain", undefined] as const) {
       themeTabs.word = word;
       const { unmount } = renderStrip();
+      // FORK: plain adds no mark on the phone at all, not even upstream's 2px bar of ink (ADR 0171): ink and weight.
       expect(open().className).not.toMatch(/border-x|shadow-|bg-background|rounded-t/);
       expect(other().className).not.toMatch(/border-x|shadow-/);
       expect(screen.getByRole("navigation", { name: "Tabs" }).className).not.toMatch(/shadow-/);
       unmount();
     }
+  });
+});
+
+// THE LARGE SCREEN'S BAR (ADR 0171): both theme looks seated on the bar's firm edge (`--edge-firm`). The theme's
+// word still picks the look; `bar` only seats it. Pixels and contrast: e2e/strip-head.spec.ts.
+describe("TabStrip in the large screen's bar", () => {
+  function renderBar() {
+    return render(
+      <TabStrip
+        workspaceId="w1"
+        tabs={[
+          { ...tabs[0]!, label: "Alpha" },
+          { ...tabs[1]!, label: "Beta" },
+        ]}
+        agents={[]}
+        selected="w1:t1"
+        onSelect={vi.fn()}
+        onNewTab={vi.fn()}
+        allowAll={false}
+        bar
+      />,
+    );
+  }
+  const open = () => screen.getByRole("button", { name: "Alpha" });
+  const other = () => screen.getByRole("button", { name: "Beta" });
+
+  it("folder: the open tab is the page colour inside the firm edge, top and sides, and the row stands on it", () => {
+    themeTabs.word = "folder";
+    renderBar();
+    const cls = open().className;
+    expect(cls).toMatch(/(?:^|\s)bg-background(?=\s|$)/);
+    expect(cls).toMatch(/(?:^|\s)border-x-edge-firm(?=\s|$)/);
+    expect(cls).toMatch(/shadow-\[inset_0_2px_0_0_var\(--edge-firm\)\]/);
+    expect(cls).not.toMatch(/border-x-rule|--tab-active/);
+    expect(screen.getByRole("navigation", { name: "Tabs" }).className).toMatch(/shadow-\[inset_0_calc\(var\(--surface-border-width\)\*-1\)_0_0_var\(--edge-firm\)\]/);
+  });
+
+  it("plain: no card, a 2px bar of the theme's ink under the open tab, square ends", () => {
+    themeTabs.word = "plain";
+    renderBar();
+    const cls = open().className;
+    expect(cls).toMatch(/shadow-\[inset_0_-2px_0_0_var\(--foreground\)\]/);
+    expect(cls).not.toMatch(/bg-background|border-x-edge-firm|rounded-md|rounded-t/);
+    expect(other().className).not.toMatch(/shadow-\[inset/);
+    expect(screen.getByRole("navigation", { name: "Tabs" }).className).not.toMatch(/shadow-/);
+  });
+
+  for (const word of ["folder", "plain"] as const) {
+    it(`${word}: the open tab is full ink and semibold, every other tab regular in the muted ink with a hover layer`, () => {
+      themeTabs.word = word;
+      renderBar();
+      expect(open().className).toMatch(/(?:^|\s)font-semibold(?=\s|$)/);
+      expect(open().className).toMatch(/(?:^|\s)text-foreground(?=\s|$)/);
+      const cls = other().className;
+      expect(cls).toMatch(/(?:^|\s)font-normal(?=\s|$)/);
+      expect(cls).toMatch(/(?:^|\s)text-muted-foreground(?=\s|$)/);
+      expect(cls).toMatch(/(?:^|\s)hover:bg-foreground\/10(?=\s|$)/);
+      expect(cls).not.toMatch(/font-medium/);
+    });
+  }
+
+  it("leaves the row outside the bar and off the phone as it was: medium weight, no firm edge", () => {
+    themeTabs.word = "folder";
+    widthClass.now = "medium";
+    render(<TabStrip workspaceId="w1" tabs={[{ ...tabs[0]!, label: "Alpha" }, { ...tabs[1]!, label: "Beta" }]} agents={[]} selected="w1:t1" onSelect={vi.fn()} onNewTab={vi.fn()} allowAll={false} />);
+    expect(other().className).toMatch(/(?:^|\s)font-medium(?=\s|$)/);
+    expect(open().className).not.toMatch(/edge-firm/);
   });
 });
 
@@ -990,14 +1175,16 @@ describe("TabStrip at each width class", () => {
     has(screen.getByRole("button", { name: "New tab" }), plus);
   });
 
-  it("keeps the phone's row exactly as it was at compact, class for class", () => {
+  // FORK: the phone's row is the fork's 30px one (tab-strip.tsx STEP), with upstream's clear inks and weights
+  // (ADR 0171) and no bar of ink under the open tab.
+  it("draws the phone's 30px row, class for class", () => {
     widthClass.now = "compact";
     renderStrip();
-    // Today's cell, spelled out as it stood before the row learned to step.
-    const before =
+    const cell =
       "relative flex h-7.5 min-w-11 shrink-0 select-none items-center justify-center gap-1.5 [-webkit-touch-callout:none] whitespace-nowrap px-1.5 text-[11px] transition-colors before:inset-y-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
-    const open = cn(STRIP_TAP_TARGET, before, "font-semibold text-foreground");
-    const other = cn(STRIP_TAP_TARGET, before, "font-medium text-muted-foreground hover:text-foreground");
+    // The ring 4 to 6px inside (`-outline-offset-6`), as the clear type draws it (ADR 0171 rule 7).
+    const open = cn(STRIP_TAP_TARGET, cell, "font-semibold text-foreground", "focus-visible:-outline-offset-6");
+    const other = cn(STRIP_TAP_TARGET, cell, "font-normal text-muted-foreground hover:bg-foreground/10 hover:text-foreground", "focus-visible:-outline-offset-6");
     expect(classesOf(screen.getByRole("button", { name: "Alpha" }))).toEqual(open.split(" ").toSorted());
     expect(classesOf(screen.getByRole("button", { name: "Beta" }))).toEqual(other.split(" ").toSorted());
     const plus = screen.getByRole("button", { name: "New tab" });

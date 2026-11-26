@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { rememberPanePictures } from "@/lib/project-picture";
+import { reportPushPictureTrace } from "@/lib/push-picture-trace";
 import {
   isRouteErrorResponse,
   Outlet,
@@ -17,11 +19,14 @@ import { TriangleAlert } from "lucide-react";
 
 import { useNavTrail } from "@/hooks/use-nav";
 import { useSlotMemory } from "@/hooks/use-slot-memory";
+import { useShortcuts } from "@/hooks/use-shortcuts";
+import { ActionsPaletteDoor } from "@/components/actions-palette";
 import { readAgentLaunch } from "@/lib/agent-startup";
 import { usePolling } from "@/hooks/use-polling";
 import { usePollBusy } from "@/hooks/use-poll-busy";
 import { useBusyWhile } from "@/lib/busy";
 import { useAgentTransitions } from "@/hooks/use-transitions";
+import { useNotificationSweep } from "@/hooks/use-notification-sweep";
 import { usePushSetup } from "@/hooks/use-push";
 import { useConnectionLost } from "@/hooks/use-connection-lost";
 import { useHotkeys } from "@/hooks/use-hotkeys";
@@ -34,13 +39,19 @@ import { AppHeaderHost } from "@/components/app-header";
 import { StripHost } from "@/components/ui/strip-host";
 import { ReportDoor } from "@/components/report-door";
 import { FORK_REPORT_ON } from "@/lib/fork-shape";
+import { NewOverHost } from "@/components/new-over";
 import { CrewProvider } from "@/components/crew-provider";
 import { MeowMark } from "@/components/meow-mark";
 import { EmptyState } from "@/components/empty-state";
 import { Button } from "@/components/ui/button";
 import { TourHost } from "@/components/tour-sheet";
+import { KeyboardHintCard } from "@/components/keyboard-hint-card";
+import { ShortcutBarHost } from "@/components/shortcut-bar-host";
+import { ShortcutHintLayer } from "@/components/shortcut-hint-layer";
+import { ShortcutHelpDoor } from "@/components/shortcut-help-door";
+import { TrickFloatLayer } from "@/components/trick-float-layer";
 import { describeThrownError } from "@/lib/api-error-message";
-import { findPane, isMultiHost, paneRowKey, sessionsOnHost } from "@/lib/hosts";
+import { findPane, isMultiHost, leadHost, paneRowKey, sessionsOnHost } from "@/lib/hosts";
 import { homePath } from "@/lib/nav";
 import { scopeFromUrl } from "@/lib/session";
 import { noteLeadName, noteSnapshotCrew, noteSnapshotRun } from "@/lib/update-run-store";
@@ -49,8 +60,11 @@ import { countAlerting, worstTriage, type TriageKey } from "@/lib/triage";
 import { showBadge } from "@/lib/app-badge";
 import { useNotifyPrefs } from "@/hooks/use-notify-prefs";
 import type { MarkState } from "@/components/meow-mark";
+import type { AgentView } from "@/lib/types";
 import { t } from "@/lib/i18n";
 import { useLocale } from "@/hooks/use-locale";
+
+const NO_TRICK_SESSIONS: readonly AgentView[] = [];
 
 /**
  * The "last seen" stamp the ONE connection surface should show — the stamp of the data actually on
@@ -197,6 +211,8 @@ export function RootLayout() {
   useBusyWhile(useNavigation().state !== "idle");
   // The history the tab has walked, for the Files breadcrumb's pop (lib/nav-trail.ts).
   useNavTrail();
+  // The desktop keyboard shortcuts (M108): one listener for the whole app, on the machine and session in view.
+  useShortcuts(pane?.scope ?? data.scope);
   // Which pane this tab reopens on, when it came through `/slot/<n>` (lib/slots.ts).
   useSlotMemory();
   // The open pane as a ROW, so a peer's pane that shares its id is not silenced along with it.
@@ -220,8 +236,10 @@ export function RootLayout() {
   useEffect(() => {
     if (alerting !== null && wholeHerd) void showBadge(navigator, alerting);
   }, [alerting, wholeHerd]);
-  // FORK: desktop shortcuts, live only with a fine pointer (hooks/use-hotkeys.ts).
-  const hotkeys = useHotkeys(data);
+  // FORK: desktop shortcuts (hooks/use-hotkeys.ts), OFF since the 1.30.1 merge: upstream 1.30's keyboard
+  // (`useShortcuts` above, Herdr's keys, configurable) answers the same keys (j/k, the palette's chord), and
+  // two listeners would move twice per press. The hook stays mounted for its help sheet's state.
+  const hotkeys = useHotkeys(data, false);
   // FORK: the herd in one word, for the mark in the header of every screen (components/meow-mark.tsx
   // says what the drawing does with it). `worstTriage` is the app's existing "what is the most urgent
   // thing in this set" — the same function the tab and space chips advertise themselves with — so the
@@ -229,6 +247,20 @@ export function RootLayout() {
   // is, and passed down as a prop; the header deriving it again would be a second answer.
   // `null` is an empty herd, which has nothing to report: idle, the rest drawing.
   const herd: MarkState = HERD_MARK[worstTriage(data.agents) ?? "recent"];
+  // A notification whose clear the bridge skipped (its daily budget, bridge/push.ts rule 4) closes here
+  // instead, once a live snapshot says nothing waits on it any more.
+  useNotificationSweep(data);
+  // Which picture each pane shows (ADR 0160), for the next cold open and for a push's icon.
+  // The lead's id goes with it: a push from the lead's own session names no host, so the worker's map does not either.
+  const agents = data.agents;
+  const lead = leadHost(data.servers);
+  useEffect(() => {
+    rememberPanePictures(agents, lead);
+  }, [agents, lead]);
+  // The worker's last push picture verdict goes to the bridge's log once per page life (lib/push-picture-trace.ts).
+  useEffect(() => {
+    void reportPushPictureTrace();
+  }, []);
   // THE PUSH RACE. `usePushSetup` can raise the browser's permission prompt on its own, behind the
   // tour's backdrop, so it waits until the tour has decided it is not showing. "pending" is what
   // makes this correct rather than racy: a child's effect runs before the parent's, but the state it
@@ -285,6 +317,8 @@ export function RootLayout() {
           through lib/report/store.ts. Renders nothing until the first open, and loads the sheet then.
           FORK: not mounted while FORK_REPORT_ON is off (lib/fork-shape.ts). */}
       {FORK_REPORT_ON && <ReportDoor />}
+      {/* New over the screen it was called from, on a large screen (components/new-over.tsx). */}
+      <NewOverHost />
       {/* `relative` makes this column the containing block of last resort, so its `overflow-hidden`
           also clips an absolute element no closer box contains (an `sr-only` word deep in a list).
           Without it such an element grew the DOCUMENT, and the page scrolled under the header
@@ -365,6 +399,22 @@ export function RootLayout() {
         </AppHeaderHost>
         <HotkeysSheet open={hotkeys.helpOpen} onClose={() => hotkeys.setHelpOpen(false)} />
       </div>
+      {/* The floating pictures of the tricks (the `float` place): one layer over the page, under the toast and the
+          sheets, tap-through. It draws on the Dashboard and a session only, and stays out of the way of every card. */}
+      <TrickFloatLayer pane={openPane} trickSessions={data.trickSessions ?? NO_TRICK_SESSIONS} />
+      {/* The desktop shortcuts' two surfaces (M108): the mode bar along the foot of the window while the
+          prefix or a sticky mode is active, and the shortcut list's sheet, which the `help` action and the
+          Settings row open. Both read the keymap that `useShortcuts` above publishes. */}
+      <ShortcutBarHost />
+      {/* Each control an action key would press wears that key while the prefix waits (components/shortcut-hint-layer.tsx). */}
+      <ShortcutHintLayer />
+      <ShortcutHelpDoor />
+      {/* The Actions palette (ADR 0165): one searchable list of this screen's commands and the panes to go
+          to, opened by the Belt's Actions button, the header buttons and `prefix+g`. */}
+      <ActionsPaletteDoor scope={pane?.scope ?? data.scope} openPane={openPane} />
+      {/* The one-time hint for a device that has shown a hardware key press: a card at the top right,
+          below the header (components/keyboard-hint-card.tsx). */}
+      <KeyboardHintCard />
     </CrewProvider>
   );
 }

@@ -87,6 +87,10 @@ export interface NotifyPrefs {
    *  ON, unlike `cache`: a rule is the opt-in, set per machine, so this switch only silences rules the
    *  operator already asked for. Not an agent status; the machine watch reads it directly. */
   machines: boolean;
+  /** Push when a Decision of priority `now` opens on the hill (`bridge/hill/push.ts`). Default ON: the
+   *  poster's `now` is the opt-in, and the hill caps how often it may ring. Not an agent status; the
+   *  hill reads it directly. */
+  decisions: boolean;
 }
 
 export const DEFAULT_NOTIFY_PREFS: NotifyPrefs = {
@@ -97,6 +101,7 @@ export const DEFAULT_NOTIFY_PREFS: NotifyPrefs = {
   cache: false,
   panes: [],
   machines: true,
+  decisions: true,
 };
 
 /** The pane facts a rule is matched against — the slice of an `AgentView` that names it. */
@@ -162,6 +167,7 @@ export function coerceNotifyPrefs(raw: JsonValue | undefined): NotifyPrefs {
     panes: coercePaneRules(o.panes),
     cache: typeof o.cache === "boolean" ? o.cache : DEFAULT_NOTIFY_PREFS.cache,
     machines: typeof o.machines === "boolean" ? o.machines : DEFAULT_NOTIFY_PREFS.machines,
+    decisions: typeof o.decisions === "boolean" ? o.decisions : DEFAULT_NOTIFY_PREFS.decisions,
   };
 }
 
@@ -310,6 +316,7 @@ export class NotifyPrefsStore {
     if (patch.panes !== undefined) this.prefs.panes = patch.panes.map((r) => ({ ...r }));
     if (patch.cache !== undefined) this.prefs.cache = patch.cache;
     if (patch.machines !== undefined) this.prefs.machines = patch.machines;
+    if (patch.decisions !== undefined) this.prefs.decisions = patch.decisions;
     await this.save();
     return this.current();
   }

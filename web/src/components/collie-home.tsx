@@ -8,11 +8,16 @@ import { MeowMark, type MarkState } from "@/components/meow-mark";
 import { t } from "@/lib/i18n";
 import { useStatus } from "@/lib/status";
 import { useOperatorBusy } from "@/lib/busy";
+import { shortcutTarget } from "@/lib/shortcuts/target";
 import { useLocale } from "@/hooks/use-locale";
+
+/** Where a tap on the mark leads (upstream 1.28's contract): home, or the update line while the app updates. */
+export type MarkTarget = "home" | "update-line";
 
 interface CollieHomeProps {
   /** Return to the dashboard. */
-  onHome?: () => void;
+  /** Where the tap goes: the dashboard, or (while the app updates) the dashboard's update line. */
+  onHome?: (target: MarkTarget) => void;
   /** The connection has been not-live for a sustained beat (useConnectionTrouble, ≥4s) — bloom the
    *  mark. Below that (healthy, or a single slow poll) it stays still: the 4s delay is the flicker
    *  fix, so a normal polling hiccup never sets the orbit turning. */
@@ -27,6 +32,13 @@ interface CollieHomeProps {
    *  `loading`, which the mark reads as `working`; `lost` puts the drawing back to rest, because a
    *  mark flattening its ears at a herd it cannot reach is reporting yesterday's news. */
   state?: MarkState;
+  /** FORK: upstream 1.28 draws three more readings on its mark (a new build applying, the link back,
+   *  an agent starting). The cat has none of upstream's beads, so the first and last are drawn as the
+   *  bloom's turn, and a tap while applying goes to the update line; `reconnected` is accepted and
+   *  drawn as rest. */
+  applying?: boolean;
+  reconnected?: boolean;
+  starting?: boolean;
   /** `navigator.onLine`, read by the host (the mark never calls the hook). Only picks which icon the
    *  lost badge wears, the same two the connection strip uses so the two agree: false is the phone's
    *  own fact (WifiOff), anything else is a bridge that does not answer (CloudOff). */
@@ -69,7 +81,7 @@ interface CollieHomeProps {
 // stay in step with it: shorter cuts the round off part way, longer starts a second one. The rate
 // is set in the collie-brand repo (`SPRINT` in src/geometry.ts) — a change there has to be walked
 // over to here by hand, and this is the only thing on this side that knows the number.
-const ORBIT_TURN_MS = 1800;
+export const ORBIT_TURN_MS = 1800;
 
 /**
  * The round's SHAPE, as a multiplier on the mark's own live rate: a raised cosine on a WARPED clock.
@@ -143,6 +155,8 @@ export function CollieHome({
   trouble,
   lost = false,
   state = "idle",
+  applying = false,
+  starting = false,
   online = true,
   lastSeenAt,
   paper = "var(--band-ground)",
@@ -330,7 +344,9 @@ export function CollieHome({
   return (
     <button
       type="button"
-      onClick={onHome}
+      onClick={() => onHome?.(applying && !lost ? "update-line" : "home")}
+      // The keyboard's dashboard key wears its hint here (upstream 1.30's shortcuts).
+      {...shortcutTarget("open_dashboard", { corner: "top-left", icon: true })}
       // The bloom conveys connection state visually; fold it into the button's accessible name too,
       // so screen-reader users get it (inside a pane there's no other cue).
       aria-label={
@@ -380,7 +396,7 @@ export function CollieHome({
         <MeowMark
           size={markSize}
           weight="header"
-          loading={bloom || ((round || busy) && !lost)}
+          loading={bloom || ((round || busy || applying || starting) && !lost)}
           state={lost ? "idle" : state}
           paper={paper}
           className={cn("transition-opacity", lost && "opacity-40 grayscale")}
