@@ -1819,9 +1819,10 @@ function leadConflictOf(body: JsonObject | null) {
     error,
     leadMemberId,
     warrantGeneration: typeof generation === "number" && Number.isSafeInteger(generation) ? generation : null,
-    // Optional, and absent means "no proof came with this answer" — which still deposes a stale lead
-    // (§18.11) but can no longer self-heal it (§18.12). Parsed, never trusted: the reader verifies it
-    // against its own certificate before a byte of it is acted on.
+    // Optional, and absent means "no proof came with this answer": the reader warns and deposes nothing
+    // (the 2026-09-01 amendment; FORK: the sweep's fast path too, deposed.ts `leadConflictDeposes`).
+    // Parsed, never trusted: the reader verifies it against its own certificate, and that the member
+    // presenting it is the one it names, before a byte of it is acted on.
     warrant: parseWarrant(body.warrant),
   };
 }

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { leadStore, material, member, CREW, T0 } from "./fixtures.ts";
 import type { LeadContactFacts } from "./lead-contact.ts";
@@ -10,6 +12,7 @@ import {
   deposedPage,
   deposedStateFrom,
   isDepositionProof,
+  leadConflictDeposes,
   outcomeNow,
   selfHeal,
   STANDBY_HEALTH_PATH,
@@ -33,29 +36,29 @@ const QUIET: LeadContactFacts = { processStartedAt: T0, lastDialledAt: null, lea
 describe("what counts as learning (§18.12)", () => {
   test("a warrant this machine SIGNED, naming a deputy, at least its own generation, deposes it", () => {
     const { data, warrant } = deposedLead();
-    expect(isDepositionProof(data, warrant)).toBe(true);
+    expect(isDepositionProof(data, warrant, "nas")).toBe(true);
   });
 
   test("a bent field is not a proof — the signature is the whole question", () => {
     const { data, warrant } = deposedLead();
     // Every clause below leaves a well-formed warrant that still names `nas`; the only thing wrong
     // is that the bytes are not the ones `desk` signed.
-    expect(isDepositionProof(data, { ...warrant, generation: warrant.generation + 5 })).toBe(false);
-    expect(isDepositionProof(data, { ...warrant, refreshedAt: warrant.refreshedAt + 1 })).toBe(false);
-    expect(isDepositionProof(data, { ...warrant, signature: "" })).toBe(false);
+    expect(isDepositionProof(data, { ...warrant, generation: warrant.generation + 5 }, "nas")).toBe(false);
+    expect(isDepositionProof(data, { ...warrant, refreshedAt: warrant.refreshedAt + 1 }, "nas")).toBe(false);
+    expect(isDepositionProof(data, { ...warrant, signature: "" }, "nas")).toBe(false);
   });
 
   test("a REVOCATION deposes nobody — it names nobody to be deposed for", () => {
     const base = leadStore({ peers: [member({ memberId: "nas" })] });
     const named = mintWarrant(base, "nas", T0)!;
     const revoked = mintWarrant(named.next, null, T0 + 1)!;
-    expect(isDepositionProof(named.next, revoked.result)).toBe(false);
+    expect(isDepositionProof(named.next, revoked.result, "nas")).toBe(false);
   });
 
   test("a warrant for another crew, or signed by another member, deposes nobody", () => {
     const { data, warrant } = deposedLead();
-    expect(isDepositionProof(data, { ...warrant, crewId: "crew-2" })).toBe(false);
-    expect(isDepositionProof(data, { ...warrant, leadMemberId: "attic" })).toBe(false);
+    expect(isDepositionProof(data, { ...warrant, crewId: "crew-2" }, "nas")).toBe(false);
+    expect(isDepositionProof(data, { ...warrant, leadMemberId: "attic" }, "nas")).toBe(false);
   });
 
   test("an OLDER generation than the one held deposes nobody — generations only go up", () => {
@@ -66,13 +69,13 @@ describe("what counts as learning (§18.12)", () => {
       warrant: { warrant: { ...data.warrant!.warrant, generation: 7 }, deputyCertPem: null },
     };
     expect(stale.generation).toBeLessThan(7);
-    expect(isDepositionProof(ahead, stale)).toBe(false);
+    expect(isDepositionProof(ahead, stale, "nas")).toBe(false);
   });
 
   test("a collie that does not lead cannot be deposed — there is no crown to move", () => {
     const { data, warrant } = deposedLead();
     const notLeading: TrustStoreData = { ...data, peers: [] };
-    expect(isDepositionProof(notLeading, warrant)).toBe(false);
+    expect(isDepositionProof(notLeading, warrant, "nas")).toBe(false);
   });
 
   test("an EXPIRED warrant still deposes: expiry gates what a warrant ARMS, not what it PROVES", () => {
@@ -88,14 +91,14 @@ describe("what counts as learning (§18.12)", () => {
     const { data, warrant } = deposedLead();
     const wellAfter = warrantExpiresAt(warrant) + 24 * 60 * 60 * 1000;
     expect(warrantExpired(warrant, wellAfter)).toBe(true);
-    expect(isDepositionProof(data, warrant)).toBe(true);
+    expect(isDepositionProof(data, warrant, "nas")).toBe(true);
   });
 });
 
 describe("the self-heal — RFC §8.3's three outcomes", () => {
   test("HEALED: the store becomes a peer's, on materials it already held", () => {
     const { data, warrant } = deposedLead();
-    const heal = selfHeal(data, warrant);
+    const heal = selfHeal(data, warrant, "nas");
     if (heal.outcome !== "healed") throw new Error(`expected a heal, got ${heal.reason}`);
     const next = heal.change.next;
 
@@ -117,7 +120,7 @@ describe("the self-heal — RFC §8.3's three outcomes", () => {
     // demoting ITSELF to the least privileged role in the protocol is not an escalation under any
     // reading — but only if the store it lands in really is a peer's.
     const { data, warrant } = deposedLead();
-    const heal = selfHeal(data, warrant);
+    const heal = selfHeal(data, warrant, "nas");
     if (heal.outcome !== "healed") throw new Error("expected a heal");
     const next = heal.change.next;
 
@@ -137,7 +140,7 @@ describe("the self-heal — RFC §8.3's three outcomes", () => {
 
   test("PARKED — unverifiable: a signature that does not verify parks, and writes nothing", () => {
     const { data, warrant } = deposedLead();
-    expect(selfHeal(data, { ...warrant, generation: 42 })).toEqual({ outcome: "parked", reason: "signature" });
+    expect(selfHeal(data, { ...warrant, generation: 42 }, "nas")).toEqual({ outcome: "parked", reason: "signature" });
   });
 
   test("PARKED — unverifiable: a deputy this machine's own roster cannot resolve", () => {
@@ -146,19 +149,19 @@ describe("the self-heal — RFC §8.3's three outcomes", () => {
     // honest answer is to stop rather than to believe a name.
     const { data, warrant } = deposedLead();
     const emptied: TrustStoreData = { ...data, peers: [member({ memberId: "attic" })] };
-    expect(selfHeal(emptied, warrant)).toEqual({ outcome: "parked", reason: "unknown-deputy" });
+    expect(selfHeal(emptied, warrant, "nas")).toEqual({ outcome: "parked", reason: "unknown-deputy" });
 
     // Same id, different certificate — the fingerprint is what binds, not the name (§14.2's lesson).
     const swapped: TrustStoreData = {
       ...data,
       peers: [member({ memberId: "nas", certPem: material("attic").certPem })],
     };
-    expect(selfHeal(swapped, warrant)).toEqual({ outcome: "parked", reason: "unknown-deputy" });
+    expect(selfHeal(swapped, warrant, "nas")).toEqual({ outcome: "parked", reason: "unknown-deputy" });
   });
 
   test("PARKED — no proof: a conflict that arrived with no warrant has nothing to verify", () => {
     const { data } = deposedLead();
-    expect(selfHeal(data, null)).toEqual({ outcome: "parked", reason: "no-proof" });
+    expect(selfHeal(data, null, "nas")).toEqual({ outcome: "parked", reason: "no-proof" });
   });
 
   test("PARKED — stranded by a rotation: reached AFTER the heal, never at it", () => {
@@ -166,7 +169,7 @@ describe("the self-heal — RFC §8.3's three outcomes", () => {
     // time can tell that a rotation is coming. What tells the returning machine is §8.4's mechanics:
     // the new lead rotated while it was away and now dials it with a secret it does not hold.
     const { data, warrant } = deposedLead();
-    const heal = selfHeal(data, warrant);
+    const heal = selfHeal(data, warrant, "nas");
     const state = deposedStateFrom(data, warrant, heal, T0 + 5);
     expect(state.outcome).toBe("healed");
 
@@ -181,7 +184,7 @@ describe("the self-heal — RFC §8.3's three outcomes", () => {
 
   test("a parked machine never becomes stranded — the strand is a state of a HEALED one", () => {
     const { data, warrant } = deposedLead();
-    const parked = deposedStateFrom(data, warrant, selfHeal(data, null), T0);
+    const parked = deposedStateFrom(data, warrant, selfHeal(data, null, "nas"), T0);
     expect(parked.outcome).toBe("parked-unverifiable");
     expect(outcomeNow(parked, { ...QUIET, leadRefusedSecretAt: T0 + 1 })).toBe("parked-unverifiable");
   });
@@ -189,7 +192,7 @@ describe("the self-heal — RFC §8.3's three outcomes", () => {
 
 describe("what a deposed collie serves (§18.12)", () => {
   const { data, warrant } = deposedLead();
-  const healed = deposedStateFrom(data, warrant, selfHeal(data, warrant), T0);
+  const healed = deposedStateFrom(data, warrant, selfHeal(data, warrant, "nas"), T0);
 
   test("the health check FAILS — that is what stops a proxy routing the phone back here", () => {
     const res = deposedAnswer(healed, "healed", new URL(`https://desk.example${STANDBY_HEALTH_PATH}`), null);
@@ -210,7 +213,7 @@ describe("what a deposed collie serves (§18.12)", () => {
   test("the page NAMES which of the three outcomes it is in", () => {
     expect(deposedPage(healed, "healed", null)).toContain("rejoined the crew as a peer");
     expect(deposedPage(healed, "parked-rotated", null)).toContain("collie join");
-    const parked = deposedStateFrom(data, warrant, selfHeal(data, null), T0);
+    const parked = deposedStateFrom(data, warrant, selfHeal(data, null, "nas"), T0);
     expect(deposedPage(parked, "parked-unverifiable", null)).toContain("no warrant to verify");
     // And it always names the machine that leads now, the generation, and the one command this
     // machine's own operator still owns (ADR 0001: Collie does not tear down another's ingress).
@@ -221,5 +224,34 @@ describe("what a deposed collie serves (§18.12)", () => {
   test("the restart command names THIS instance's plugin id, not the host's first Collie", () => {
     expect(deposedPage(healed, "healed", null)).toContain("--plugin herdr.collie`");
     expect(deposedPage(healed, "healed", "next")).toContain("--plugin herdr.collie-next`");
+  });
+});
+
+// FORK (security fix 2026-11-27, run-4 `…isDepositionProof:relayed-warrant-no-presenter-binding` and
+// `collie/bridge/index.ts:onLeadConflict:unproven-conflict-deposes-live-lead`).
+describe("a proof is bound to the member that presents it", () => {
+  test("the lead's own designation, relayed by a member it does not name, is no proof", () => {
+    const { data, warrant } = deposedLead();
+    expect(isDepositionProof(data, warrant, "nas")).toBe(true);
+    expect(isDepositionProof(data, warrant, "attic")).toBe(false);
+    expect(selfHeal(data, warrant, "attic")).toEqual({ outcome: "parked", reason: "signature" });
+  });
+
+  test("the sweep's lead_conflict deposes only on that proof: no warrant, or a relayed one, deposes nothing", () => {
+    const { data, warrant } = deposedLead();
+    expect(leadConflictDeposes(data, "nas", warrant)).toBe(true);
+    expect(leadConflictDeposes(data, "attic", warrant)).toBe(false);
+    expect(leadConflictDeposes(data, "attic", null)).toBe(false);
+    expect(leadConflictDeposes(data, "nas", null)).toBe(false);
+    expect(leadConflictDeposes(null, "nas", warrant)).toBe(false);
+  });
+
+  test("the running lead's sweep asks leadConflictDeposes before it deposes", () => {
+    // index.ts is the process entry and runs nothing a test can call, so the wiring is read off the file:
+    // the fast path must gate `applyDeposition` on the proof, as the boot gate does.
+    const src = readFileSync(join(import.meta.dir, "..", "index.ts"), "utf8");
+    const hook = src.slice(src.indexOf("onLeadConflict: (memberId, proof) =>"), src.indexOf("onLeadConflict: (memberId, proof) =>") + 1200);
+    expect(hook).toContain("if (!leadConflictDeposes(trustStore.current(), memberId, proof)) {");
+    expect(hook.indexOf("leadConflictDeposes")).toBeLessThan(hook.indexOf("applyDeposition("));
   });
 });

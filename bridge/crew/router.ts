@@ -38,7 +38,6 @@ import {
   parseEnrollRequest,
   parseRosterEntry,
   recordSignedRequest,
-  removeMember,
   CREW_PROTOCOL_VERSION,
   type DemotionRefused,
   type EnrollRefusal,
@@ -66,7 +65,7 @@ import {
   type TakeoverRequest,
 } from "./takeover.ts";
 import type { TrustedMember, TrustStore, TrustStoreData, Warrant } from "./trust-store.ts";
-import { checkWarrantPush, currentWarrant, parseWarrant, storeWarrant, warrantReportOf, type WarrantRefusal } from "./warrant.ts";
+import { checkWarrantPush, currentWarrant, parseWarrant, removeMemberRevokingDeputy, storeWarrant, warrantReportOf, type WarrantRefusal } from "./warrant.ts";
 import { deposedStateFrom, isDepositionProof, selfHeal, type DeposedState } from "./deposed.ts";
 import { cleanHost } from "./machine-host.ts";
 import { selectView, type SnapshotView } from "../sessions.ts";
@@ -1517,7 +1516,8 @@ export function createCrewRouter(deps: CrewRouterDeps): CrewHandler {
       // rather than 404, because the operator's question ("am I still listed there?") is answered the
       // same way either time and a 404 would read as a broken link.
       await commitCrewChange(deps.store, deps.audit, (current) =>
-        current === null ? null : removeMember(current, verdict.member.memberId),
+        // FORK: the named deputy leaving takes its warrant with it, at every peer (warrant.ts).
+        current === null ? null : removeMemberRevokingDeputy(current, verdict.member.memberId, now()),
       );
       return new Response(JSON.stringify({ removed: verdict.member.memberId }), {
         status: 200,
@@ -2056,9 +2056,9 @@ export function createCrewRouter(deps: CrewRouterDeps): CrewHandler {
       // a pinned member exceeding its role is not a stranger, and the log should say which it was.
       return refuse(CREW_WARRANT_PATH, "not-a-crew-member");
     }
-    if (!isDepositionProof(data, proof)) return refuse(CREW_WARRANT_PATH, "certificate");
+    if (!isDepositionProof(data, proof, from.memberId)) return refuse(CREW_WARRANT_PATH, "certificate");
 
-    const heal = selfHeal(data, proof);
+    const heal = selfHeal(data, proof, from.memberId);
     const state = deposedStateFrom(data, proof, heal, now());
     if (heal.outcome === "healed") {
       await commitCrewChange(deps.store, deps.audit, (current) => (current === null ? null : heal.change));

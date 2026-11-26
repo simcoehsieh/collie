@@ -5,6 +5,7 @@ import type { JsonObject } from "../json.ts";
 import { fp, leadStore, material, member, CREW, peerStore, T0 } from "./fixtures.ts";
 import type { StoredWarrant, TrustStoreData, Warrant } from "./trust-store.ts";
 import { parseTrustStore, serializeTrustStore } from "./trust-store.ts";
+import { checkTakeoverClaim } from "./takeover.ts";
 import {
   canonicalWarrant,
   checkWarrantPush,
@@ -14,6 +15,7 @@ import {
   parseWarrant,
   parseWarrantReport,
   refreshWarrant,
+  removeMemberRevokingDeputy,
   storeWarrant,
   verifyWarrantSignature,
   warrantExpired,
@@ -615,5 +617,41 @@ describe("the warrant's crew id", () => {
     const old = modern.replace(/"crewId":/g, '"packId":').replace(/"crew":/g, '"pack":');
     expect(old).toContain('"packId":');
     expect(parseTrustStore(old)).toBeNull();
+  });
+});
+
+// FORK (security fix 2026-11-27, run-4 `collie:crew:removed-deputy-warrant-retains-peer-authority`). Removing
+// the named deputy on the lead must end its takeover authority at every OTHER peer too: those peers anchor
+// the deputy from the warrant they hold, not from the lead's roster.
+describe("removing the named deputy revokes its warrant at the other peers", () => {
+  const nas = { memberId: "nas", certPem: material("nas").certPem };
+
+  test("the removal mints a revocation, the witness takes it, and the old claim is then refused", () => {
+    const { data, warrant } = named();
+    // `laptop` holds the warrant naming `nas`, and would accept a takeover from it today.
+    const witness = peer({ warrant, deputyCertPem: material("nas").certPem });
+    expect(checkTakeoverClaim(witness, warrant, nas, T0 + 1).kind).toBe("accept");
+
+    const removed = removeMemberRevokingDeputy(data, "nas", T0 + 10)!;
+    expect(removed.next.peers.map((p) => p.memberId)).toEqual(["attic"]);
+    const revocation = removed.next.warrant!.warrant;
+    expect(revocation.deputyMemberId).toBeNull();
+    expect(revocation.generation).toBe(warrant.generation + 1);
+    expect(removed.result).toEqual({ member: "nas", deputy: true, revokedGeneration: warrant.generation + 1 });
+
+    // The lead's sweep pushes it (a revocation carries no certificate); the witness stores it.
+    const verdict = checkWarrantPush(witness, { warrant: wireOf(revocation) }, T0 + 10);
+    expect(verdict.kind).toBe("accept");
+    if (verdict.kind !== "accept") return;
+    const told = { ...witness, warrant: verdict.stored };
+    expect(checkTakeoverClaim(told, warrant, nas, T0 + 11)).toEqual({ kind: "refuse", reason: "generation" });
+  });
+
+  test("removing any other member mints nothing", () => {
+    const { data } = named();
+    const removed = removeMemberRevokingDeputy(data, "attic", T0 + 10)!;
+    expect(removed.next.warrant?.warrant.generation).toBe(data.warrant?.warrant.generation);
+    expect(removed.next.warrant?.warrant.deputyMemberId).toBe("nas");
+    expect(removed.result.revokedGeneration).toBeNull();
   });
 });

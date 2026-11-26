@@ -126,6 +126,7 @@ import {
   hillMovedAway,
   deposedStateFrom,
   isDepositionProof,
+  leadConflictDeposes,
   outcomeNow,
   selfHeal,
   type DeposedState,
@@ -551,6 +552,8 @@ function selfAddress(data: TrustStoreData): string {
 
 /** This process's deposed state (§18.12), or `null`. Set at most once, at boot or from the wire. */
 let deposed: DeposedState | null = null;
+/** FORK: the members whose unproven `lead_conflict` this process has already said once (onLeadConflict). */
+const conflictWarned = new Set<string>();
 
 /**
  * Take THIS machine's own managed `tailscale serve` mapping down, when it is no longer a machine
@@ -655,9 +658,9 @@ function crewPeerClient(data: TrustStoreData): PeerClient {
  * and **say so either way** (§18.12; RFC §12, F11 makes the announcement part of the security
  * property rather than the UX — a re-entry the operator does not see is one they cannot decide about).
  */
-async function applyDeposition(proof: Warrant | null, reason: string): Promise<DeposedState> {
+async function applyDeposition(proof: Warrant | null, presenter: string, reason: string): Promise<DeposedState> {
   const data = trustStore.current();
-  const heal = data === null ? ({ outcome: "parked", reason: "no-proof" } as const) : selfHeal(data, proof);
+  const heal = data === null ? ({ outcome: "parked", reason: "no-proof" } as const) : selfHeal(data, proof, presenter);
   const state =
     data === null
       ? { outcome: "parked-unverifiable" as const, leadMemberId: null, generation: 0, at: Date.now(), crewName: null, reason: "no-proof" as const }
@@ -725,10 +728,10 @@ async function applyDeposition(proof: Warrant | null, reason: string): Promise<D
       crewId: data.crew?.crewId ?? "",
       // The gate's whole deposition test, and it is this collie's own: a warrant it signed itself,
       // for this crew, at a generation not behind the one it holds. Nothing weaker deposes a lead.
-      verifies: (warrant) => isDepositionProof(data, warrant),
+      verifies: (warrant, presenter) => isDepositionProof(data, warrant, presenter),
     });
     if (verdict.kind === "deposed") {
-      const state = await applyDeposition(verdict.proof, verdict.reason);
+      const state = await applyDeposition(verdict.proof, verdict.from, verdict.reason);
       // A boot-time HEAL needs no deposed page: the mode is resolved below from the healed store, so
       // this process comes up as an ordinary peer in the very same boot, having published nothing in
       // between. That is the common case and the whole reason the gate sits at boot (§18.11).
@@ -3564,7 +3567,17 @@ const crewLead = (() => {
     onLeadConflict: (memberId, proof) =>
       void (async () => {
         if (deposed !== null) return;
-        deposed = await applyDeposition(proof, `"${memberId}" says it follows another lead`);
+        // FORK (security fix 2026-11-27): only a proof deposes a running lead, the boot gate's rule. An
+        // unproven conflict (no warrant, or one a non-deputy relays) is said once per member and changes
+        // nothing: before, it parked this lead and took its front door down until a restart.
+        if (!leadConflictDeposes(trustStore.current(), memberId, proof)) {
+          if (!conflictWarned.has(memberId)) {
+            conflictWarned.add(memberId);
+            console.warn(`[crew] warn: "${memberId}" says it follows another lead and cannot prove it; continuing to lead.`);
+          }
+          return;
+        }
+        deposed = await applyDeposition(proof, memberId, `"${memberId}" says it follows another lead`);
       })(),
   });
 })();

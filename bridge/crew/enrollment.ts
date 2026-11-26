@@ -567,10 +567,11 @@ export function removeMember(
   // names no deputy". Both were describing the same store. The designation is the operator's
   // decision about a member, and the operator has just disowned that member, so it goes with it.
   //
-  // The WARRANT stays. It carries the generation counter, which must never reset inside a crew
-  // (§18.3, RFC §4.4) — dropping it would let an old warrant of this crew verify again. It names a
-  // machine that is no longer pinned, which is not a way back in: a takeover from it is refused at
-  // the TLS handshake, before any warrant is read.
+  // The WARRANT stays here. It carries the generation counter, which must never reset inside a crew
+  // (§18.3, RFC §4.4) — dropping it would let an old warrant of this crew verify again. FORK: a
+  // takeover from the removed machine is refused at THIS lead's TLS handshake, but not at another peer
+  // that still holds the warrant, so the lead's callers use `removeMemberRevokingDeputy`
+  // (warrant.ts), which mints the next generation naming nobody in the same write.
   const designated = (data.deputy ?? null) === memberId;
   const peers = data.peers.filter((p) => p.memberId !== memberId);
   const next: TrustStoreData = designated ? { ...data, peers, deputy: null } : { ...data, peers };

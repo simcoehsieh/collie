@@ -63,7 +63,7 @@ export interface BootGateDeps {
    * signature verifies against this collie's own certificate. Injected rather than imported because
    * the answer is a question about the trust store, and this module is a function of its arguments.
    */
-  readonly verifies: (warrant: Warrant) => boolean;
+  readonly verifies: (warrant: Warrant, presenter: string) => boolean;
 }
 
 /** The gate's answer. Exactly two, because there are exactly two things a boot may do. */
@@ -108,7 +108,8 @@ export async function runBootGate(deps: BootGateDeps): Promise<BootGateVerdict> 
     // serving a request against a roster that disagrees with the caller.
     if (!outcome.ok && outcome.state === "conflicted") {
       const reason = `"${link.memberId}" follows lead "${outcome.leadMemberId}" (warrant generation ${outcome.warrantGeneration ?? 0})`;
-      if (outcome.warrant !== null && deps.verifies(outcome.warrant)) {
+      // FORK: the presenter is part of the proof (deposed.ts `isDepositionProof`).
+      if (outcome.warrant !== null && deps.verifies(outcome.warrant, link.memberId)) {
         deposed ??= { kind: "deposed", proof: outcome.warrant, from: link.memberId, reason };
         continue;
       }

@@ -73,7 +73,7 @@ function gate(answers: Record<string, PeerOutcome<HelloResult>>, over: Partial<B
     crewId: CREW.crewId,
     // The REAL predicate, over `desk`'s real store — the point of the fix is that this and only this
     // deposes, so a test that stubbed it would be testing the stub.
-    verifies: (warrant) => isDepositionProof(DESK, warrant),
+    verifies: (warrant, presenter) => isDepositionProof(DESK, warrant, presenter),
     hello: (link) => {
       asked.push(link.memberId);
       return Promise.resolve(answers[link.memberId] ?? silent());
@@ -156,8 +156,20 @@ describe("the boot gate (§18.11)", () => {
     // One member is merely ahead, the other hands back a warrant this lead signed. Only the second
     // is evidence — and the first still reaches the operator, because a peer claiming a generation
     // out of nowhere is a fault whether or not something else deposed this machine.
-    const answer = await gate({ nas: answered(9), attic: conflicted(PROOF) }, { generation: 1 }).verdict;
-    expect(answer).toMatchObject({ kind: "deposed", proof: PROOF, from: "attic" });
+    // FORK: the proof comes from `nas`, the member it names (deposed.ts `isDepositionProof`).
+    const answer = await gate({ nas: conflicted(PROOF), attic: answered(9) }, { generation: 1 }).verdict;
+    expect(answer).toMatchObject({ kind: "deposed", proof: PROOF, from: "nas" });
+  });
+
+  // FORK (security fix 2026-11-27, run-4 `collie/bridge/crew/deposed.ts:isDepositionProof:relayed-warrant-no-presenter-binding`).
+  // The warrant that deposes this lead is its own designation, which every member holds. Relayed by a
+  // member it does not name, it proves nothing about a takeover, so it warns and this lead keeps leading.
+  test("a lead_conflict that RELAYS the designation from a member it does not name warns, and deposes nothing", async () => {
+    const answer = await gate({ nas: answered(null), attic: conflicted(PROOF) }).verdict;
+    expect(answer.kind).toBe("publish");
+    if (answer.kind !== "publish") return;
+    expect(answer.warnings).toHaveLength(1);
+    expect(answer.warnings[0]).toContain('"attic"');
   });
 
   test("every member is asked ONCE, and the round is concurrent", () => {

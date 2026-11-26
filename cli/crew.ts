@@ -20,7 +20,6 @@ import {
   parseEnrollResponse,
   parseRoster,
   promoteSelf,
-  removeMember,
   rotateCrewSecret,
   rosterEntryOf,
   selfIdentity,
@@ -56,7 +55,7 @@ import {
 // apart. Everything below the enrollment POST goes through `PeerClient`, which composes the prefix
 // itself — hence one path constant here and route NAMES ("secret", "lead", "leave") at the call sites.
 import { CREW_ENROLL_PATH } from "../bridge/crew/router.ts";
-import { currentWarrant } from "../bridge/crew/warrant.ts";
+import { currentWarrant, removeMemberRevokingDeputy } from "../bridge/crew/warrant.ts";
 import {
   parseStandbyDevices,
   standbyDevicesPath,
@@ -2072,17 +2071,23 @@ export async function cmdCrewRemove(deps: CrewDeps, args: readonly string[]): Pr
   // Read before the roster changes, so the line printed below is composed from the same run's facts.
   const record = await deps.ops.get(memberId);
   const removed = await commitCrewChange(deps.store, deps.audit, (current) =>
-    current === null ? null : removeMember(current, memberId),
+    current === null ? null : removeMemberRevokingDeputy(current, memberId, deps.now()),
   );
   if (removed === null) {
     deps.io.err(`error: no member "${memberId}" in this roster — \`collie crew status\` lists them.`);
     return EXIT.STATE;
   }
   deps.io.out(`✓ removed "${memberId}" — its pin is gone, so its certificate is now simply not a member.`);
-  if (removed.deputy) {
-    deps.io.out(`  It was this crew's DEPUTY, so the designation went with it: no peer may take over`);
-    deps.io.out("  now. Name another with `collie crew deputy <member>`. The warrant on disk stays:");
-    deps.io.out("  it carries the generation counter, which must never walk backwards inside a crew.");
+  if (removed.deputy || removed.revokedGeneration !== null) {
+    deps.io.out(`  It was this crew's DEPUTY, so the designation went with it. Name another with`);
+    deps.io.out("  `collie crew deputy <member>`.");
+  }
+  if (removed.revokedGeneration !== null) {
+    // FORK (security fix 2026-11-27): the other peers still hold the removed machine's warrant until
+    // the revocation reaches them, so this is a pending fact, not "no peer may take over now".
+    deps.io.out(`  Its warrant is revoked: generation ${removed.revokedGeneration} names nobody, and the lead pushes it to`);
+    deps.io.out("  every other peer on its next sweep. Until a peer has it, that peer can still accept a");
+    deps.io.out("  takeover from the removed machine. Rotate the crew secret to cut it off at once.");
   }
   deps.io.out("  Nothing was sent to it: revocation is local by design, and the removed machine keeps its");
   deps.io.out("  own copy of the crew until its operator runs `collie leave` there. Either side alone ends");

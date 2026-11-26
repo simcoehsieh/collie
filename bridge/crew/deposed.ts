@@ -80,8 +80,16 @@ export interface DeposedState {
  * not what it *proves*: a machine that refused to believe an expired proof would keep leading a crew
  * that has already moved on, which is the split brain this whole section exists to close. Fail-open
  * on expiry here is fail-closed on the thing that matters.
+ *
+ * **The proof is bound to the member that presents it** (FORK, security fix 2026-11-27). The warrant
+ * that deposes this machine is byte for byte the designation warrant it minted and pushed to EVERY
+ * member, so a warrant alone proves nothing about who took over: a non-deputy member could hand this
+ * machine's own designation back to it in a `lead_conflict` and depose a live lead. Only the member the
+ * warrant names may present it (RFC §12, F6; CREW_PROTOCOL §18.12's "a replay by a third member proves
+ * nothing"), as `POST /crew/v1/warrant` always required. A conflict relayed by anyone else warns.
  */
-export function isDepositionProof(data: TrustStoreData, warrant: Warrant): boolean {
+export function isDepositionProof(data: TrustStoreData, warrant: Warrant, presenter: string): boolean {
+  if (warrant.deputyMemberId === null || presenter !== warrant.deputyMemberId) return false;
   if (data.crew === null || !isLeading(data)) return false;
   if (warrant.crewId !== data.crew.crewId) return false;
   if (warrant.leadMemberId !== data.self.memberId) return false;
@@ -112,9 +120,9 @@ export type SelfHeal =
  * retrying is how a refusal becomes a poll. A warrant naming a deputy this machine never enrolled is
  * either a hand-edited store or a crew it does not belong to. Either way the honest answer is to stop.
  */
-export function selfHeal(data: TrustStoreData, warrant: Warrant | null): SelfHeal {
+export function selfHeal(data: TrustStoreData, warrant: Warrant | null, presenter: string): SelfHeal {
   if (warrant === null) return { outcome: "parked", reason: "no-proof" };
-  if (!isDepositionProof(data, warrant)) return { outcome: "parked", reason: "signature" };
+  if (!isDepositionProof(data, warrant, presenter)) return { outcome: "parked", reason: "signature" };
   if (data.crew === null) return { outcome: "parked", reason: "signature" };
 
   // Step 1 — the new lead comes out of the roster this machine already pinned, never off the wire.
@@ -321,4 +329,16 @@ export function deposedAnswer(
  */
 export function hillMovedAway(deposed: DeposedState | null, held: TrustStoreData | null): boolean {
   return deposed !== null || (held !== null && held.lead !== null);
+}
+
+/**
+ * The sweep's `lead_conflict` fast path (§18.10): does this member's answer depose this running lead?
+ *
+ * FORK (security fix 2026-11-27). The sweep handed every conflict to the deposition, a warrantless one
+ * included, and `applyDeposition` then parked the lead and took its front door down on a claim nobody
+ * proved. Only what the boot gate accepts deposes here too: a warrant this collie signed, presented by
+ * the member it names ({@link isDepositionProof}). Anything else is a warning, and the lead keeps leading.
+ */
+export function leadConflictDeposes(data: TrustStoreData | null, memberId: string, warrant: Warrant | null): warrant is Warrant {
+  return data !== null && warrant !== null && isDepositionProof(data, warrant, memberId);
 }

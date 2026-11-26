@@ -1,5 +1,5 @@
 import type { JsonObject, JsonValue } from "../json.ts";
-import { parseRoster, type CrewChange } from "./enrollment.ts";
+import { parseRoster, removeMember, type CrewChange } from "./enrollment.ts";
 import { fingerprintOfCert, isFingerprint, isMemberId, normalizeFingerprint } from "./identity.ts";
 import { signCanonical, verifyCanonical } from "./signing.ts";
 import type { RosterRow, StoredWarrant, TrustStoreData, Warrant } from "./trust-store.ts";
@@ -240,6 +240,39 @@ export function mintWarrant(
       action: warrant.deputyMemberId === null ? "crew.deputy.revoke" : "crew.deputy.name",
       detail: { member: warrant.deputyMemberId, generation: warrant.generation },
     },
+  };
+}
+
+/**
+ * `crew remove` and a member's `leave`, on the lead: {@link removeMember}, and when the machine that goes
+ * is the one the standing warrant names, the revocation in the same write.
+ *
+ * FORK (security fix 2026-11-27). Removing the named deputy used to drop it from the roster and keep the
+ * warrant at its generation. The lead then refused a takeover from it at the TLS handshake, but every
+ * OTHER peer still held that warrant and the deputy's certificate (`deputyAnchor`), and nothing newer ever
+ * reached them: the lead's distribution skips a warrant whose deputy is not in its roster. So the removed
+ * machine could still take over any other peer for up to 30 days. Now the removal mints the next
+ * generation naming nobody (exactly what `crew deputy --revoke` mints), and the lead's sweep pushes it
+ * to every remaining peer, where it supersedes the old warrant and its claim is refused as `generation`.
+ *
+ * `revokedGeneration` is that generation, or `null` when nothing was minted: the member was not the one
+ * the warrant names, or no peer remains to hold an old copy.
+ */
+export function removeMemberRevokingDeputy(
+  data: TrustStoreData,
+  memberId: string,
+  now: number,
+): CrewChange<{ member: string; deputy: boolean; revokedGeneration: number | null }> | null {
+  const removed = removeMember(data, memberId);
+  if (removed === null) return null;
+  const named = currentWarrant(data)?.warrant.deputyMemberId === memberId;
+  const revocation = named ? mintWarrant(removed.next, null, now) : null;
+  if (revocation === null) return { ...removed, result: { ...removed.result, revokedGeneration: null } };
+  const generation = revocation.result.generation;
+  return {
+    next: revocation.next,
+    result: { ...removed.result, revokedGeneration: generation },
+    audit: { action: removed.audit.action, detail: { ...removed.audit.detail, revokedGeneration: generation } },
   };
 }
 

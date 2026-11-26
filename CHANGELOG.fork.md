@@ -69,6 +69,20 @@ pencil, the session filter, the large-screen dashboard and keyboard shortcuts. O
   it passes the root fourth now (`bridge/math/http.test.ts` pins the call). `lib/brand.ts` reads the
   stock brand when no build defined `__BRAND__` (the sync skill's Playwright shots import app code).
 
+### Security fixes (2026-11-27, security-audit run-4)
+
+- **Removing the named deputy revokes its warrant at every peer** (`collie:crew:removed-deputy-warrant-retains-peer-authority`,
+  high). `crew remove` and a member's `leave` on the lead mint the next warrant generation naming nobody in the same
+  write (`removeMemberRevokingDeputy`, `bridge/crew/warrant.ts`); the lead's sweep pushes it, and a peer that takes it
+  refuses the removed machine's takeover as `generation`. Before, every other peer kept the old warrant for up to 30
+  days. The CLI says the revocation is pending until the peers have it.
+- **A relayed designation warrant no longer deposes a lead** (`…deposed.ts:isDepositionProof:relayed-warrant-no-presenter-binding`).
+  `isDepositionProof` takes the presenter and requires it to be the member the warrant names, at the boot gate, the
+  sweep and `POST /crew/v1/warrant` alike. A relayed self-heal is gone with it: the deposed lead learns from the new
+  lead's direct push (RFC §9), or from the operator.
+- **An unproven `lead_conflict` no longer deposes a running lead** (`…index.ts:onLeadConflict:unproven-conflict-deposes-live-lead`).
+  The sweep's fast path deposes only on that proof (`leadConflictDeposes`); otherwise it warns once per member.
+
 ## On top of 1.27.4
 
 Merged upstream v1.27.4 (2026-11-08, with v1.25.6 through v1.27.3 under it): 11 releases, 536 commits,
