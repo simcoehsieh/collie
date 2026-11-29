@@ -30,7 +30,7 @@ class FakeAdapter implements MuxAdapter {
   refresh() { return Promise.resolve(); }
   snapshot() { return Promise.resolve(SNAP); }
   readGrid(paneId: string) { return Promise.resolve(muxOk({ paneId, text: "g", truncated: false, revision: 1 })); }
-  typeText(paneId: string) { this.calls.push(`typeText ${paneId}`); return Promise.resolve(muxAck()); }
+  typeText(paneId: string, _txt: string) { this.calls.push(`typeText ${paneId}`); return Promise.resolve(muxAck()); }
   writeKeys() { return Promise.resolve(muxAck()); }
   renamePane() { return Promise.resolve(muxAck()); }
   closePane() { return Promise.resolve(muxAck()); }
