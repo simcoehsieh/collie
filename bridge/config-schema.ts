@@ -1081,6 +1081,15 @@ export const CONFIG_SETTINGS: readonly ConfigSetting[] = [
     configField: "quotaCommand",
   },
   {
+    key: "show_spaces",
+    env: "COLLIE_SHOW_SPACES",
+    section: "bridge",
+    kind: "list",
+    default: [],
+    doc: "FORK: the workspaces the phone sees, by label. Unset, every workspace.",
+    configField: "showSpaces",
+  },
+  {
     key: "shot_command",
     env: "COLLIE_SHOT_COMMAND",
     section: "bridge",

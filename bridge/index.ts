@@ -255,6 +255,7 @@ import {
 import { bootSources, ENV_SOURCE_NAME, planPrograms, PROGRAMS_OFF_LOG, programsOff, sourcesPath, sourceTransportEnv, type DurableSource, type ProgramPlan } from "./sources.ts";
 import { Snooze } from "./snooze.ts";
 import { StateEngine } from "./state-engine.ts";
+import { showSpacesSet, withSpaceFilter } from "./space-filter-mux.ts";
 import { SubagentTracker } from "./subagents.ts";
 import { TodoTracker } from "./todos.ts";
 import { diskUsageFiles, usageDir, UsageTracker } from "./usage.ts";
@@ -2013,6 +2014,7 @@ const sendProfile = createPaneProfile({ versions: sendVersions, binaries: harnes
 // before they exist is skipped by the source, never published with an invented id.
 const eventBus = new EventBus({ machine: () => bridgeId.id });
 
+const shownSpaces = showSpacesSet(cfg.showSpaces);
 const makeSession: SessionFactory = (name, endpoint, isPrimary) => {
   const built = endpoint.kind === "program" ? programAdapter(endpoint.source) : terminalAdapter(endpoint.socketPath);
   const target = built.target;
@@ -2020,7 +2022,12 @@ const makeSession: SessionFactory = (name, endpoint, isPrimary) => {
   // `repoRoot`, `isWorktree` and `folder` come from the space's folder on disk (M81/03), never a spawn.
   // The worktree capability sits just inside it, outside the beacon and hint wrappers: it reads their
   // declaration and lifts `createWorktree` from `createSpace` plus git (bridge/worktree-capability.ts).
-  const herdr = withRepoFacts(withWorktreeCapability(withBeaconsIfBlind(built.adapter, target), { git: worktreeGit }), { facts: (folder) => repoFactsOf(folder, nodeGitHeadDisk, homedir()) });
+  // FORK: outermost, so every reader of this session's adapter sees only the named workspaces
+  // (bridge/space-filter-mux.ts). Unset, the adapter is returned as is.
+  const herdr = withSpaceFilter(
+    withRepoFacts(withWorktreeCapability(withBeaconsIfBlind(built.adapter, target), { git: worktreeGit }), { facts: (folder) => repoFactsOf(folder, nodeGitHeadDisk, homedir()) }),
+    shownSpaces,
+  );
   const engine = new StateEngine(herdr, cfg.pollMs, {
     argvNames: museNames === undefined ? {} : { [ARGV_NAMED_AGENT]: museNames },
     titles: sessionTitles === null ? undefined : (pane) => sessionTitles.forPane(pane),

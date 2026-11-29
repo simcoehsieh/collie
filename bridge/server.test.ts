@@ -242,6 +242,7 @@ function cfg(overrides: Partial<Config> = {}): Config {
     agentryCli: "",
     docHosts: [],
     quotaCommand: "",
+    showSpaces: [],
     shotCommand: "",
     shotHosts: [],
     port: 8787,

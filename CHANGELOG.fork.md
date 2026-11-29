@@ -98,6 +98,9 @@ pencil, the session filter, the large-screen dashboard and keyboard shortcuts. O
   (`Push.forgetDevice`, through `forgetDevice` in `server.ts`), and before each send the bridge drops the rows of a label
   the registry no longer admits (revoked behind its back, or expired). Rows with no device label are kept: nothing says
   whose they are. Operator: re-pairing a device needs nothing more; it subscribes again when it opens Meow.
+- **Only the named workspaces reach the phone** (`COLLIE_SHOW_SPACES`, comma-separated labels). Every other
+  workspace is dropped from the snapshot before the state engine reads it: not on the dashboard, the switcher or
+  search, and its panes never push. Unset, nothing is filtered. This machine shows `Agentry` only.
 
 ## On top of 1.27.4
 

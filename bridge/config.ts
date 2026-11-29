@@ -275,6 +275,11 @@ export interface Config {
    */
   quotaCommand: string;
   /**
+   * FORK: the workspaces this machine shows its phone, by label (case-insensitive). Empty — the
+   * default — shows every workspace. `COLLIE_SHOW_SPACES`, comma-separated. See bridge/space-filter-mux.ts.
+   */
+  showSpaces: string[];
+  /**
    * FORK: the command that takes a picture of a local page and probes one element out of it —
    * this deployment's `tools/collie_shot`, or anything with the same two verbs. Whitespace-split
    * into an argv, never handed to a shell. Empty — the default — turns annotate-and-ask off:
@@ -953,6 +958,7 @@ export function loadConfig(
     agentryCli: (env.COLLIE_AGENTRY_CLI ?? "").trim() || join(env.HOME ?? homedir(), ".local", "bin", "agentry"),
     docHosts: envList("COLLIE_DOC_HOSTS", env),
     quotaCommand: (env.COLLIE_QUOTA_COMMAND ?? "").trim(),
+    showSpaces: envList("COLLIE_SHOW_SPACES", env),
     shotCommand: (env.COLLIE_SHOT_COMMAND ?? "").trim(),
     shotHosts: envList("COLLIE_SHOT_HOSTS", env),
     dialMode: envEnum("COLLIE_HERDR_DIAL", ["auto", "net", "bun"] as const, "auto", env),

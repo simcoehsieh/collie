@@ -106,6 +106,16 @@ placeholder page, crew/lead errors) is not rebranded: this solo install never sh
 edit there is a merge conflict. Pinned by `lib/i18n/rebrand.fork.test.ts` and
 `components/brand-name.fork.test.tsx`.
 
+## Only the named workspaces reach the phone (2026-11-30)
+
+`COLLIE_SHOW_SPACES` (comma-separated labels, case-insensitive) narrows each session's adapter
+snapshot to those workspaces (`bridge/space-filter-mux.ts`, the outermost wrapper in `makeSession`).
+A hidden workspace is absent from the dashboard, the switcher and search, and its panes never push.
+This machine sets `COLLIE_SHOW_SPACES=Agentry` in BOTH crew instances' `.env` (the lead on herdr
+`dev`, the `hc` member on Herdr.app), so the phone shows the Herdr.app Agentry space only: herdr
+`dev` (scheduler, `aux-*` lanes) and Alfred are hidden. Unset, nothing is filtered. On a merge: if
+upstream reshapes `makeSession`'s wrapper chain, keep `withSpaceFilter` outermost.
+
 ## The redesign (2026-09-10)
 
 The web UI does not look like upstream's. Upstream's `DESIGN.md` pins every corner to 2px, paints
