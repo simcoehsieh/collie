@@ -187,7 +187,7 @@ describe("the focus rules", () => {
 
   it("arriving on an empty strip makes the pane the first column", () => {
     const next = arrive(EMPTY_STRIP, "a");
-    expect(next).toEqual({ cols: [{ key: "a", preset: "half" }], focus: "a" });
+    expect(next).toEqual({ cols: [{ key: "a", preset: "auto" }], focus: "a" });
   });
 
   it("Open here replaces the focused column, and moves a pane that is a column elsewhere", () => {
@@ -201,7 +201,7 @@ describe("the focus rules", () => {
     const s: SpaceStrip = { cols: [{ key: "a", preset: "full" }, { key: "b", preset: "full" }], focus: "a" };
     const next = openBeside(s, "x");
     expect(keysOf(next)).toEqual(["a", "x", "b"]);
-    expect(next.cols[1]?.preset).toBe("half");
+    expect(next.cols[1]?.preset).toBe("auto");
     expect(next.focus).toBe("x");
   });
 

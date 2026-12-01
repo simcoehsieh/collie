@@ -27,6 +27,16 @@ describe("the large-screen layout store", () => {
     expect(spaceStrip("unknown")).toEqual({ cols: [], focus: null });
   });
 
+  it("upgrades the legacy lone half pane and remembers a later manual half width", () => {
+    const half = { cols: [{ key: "a", preset: "half" }], focus: "a" } as const;
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ desk: half }));
+    __reloadWideLayoutStore();
+    expect(spaceStrip("desk").cols[0]?.preset).toBe("auto");
+    setSpaceStrip("desk", half);
+    __reloadWideLayoutStore();
+    expect(spaceStrip("desk")).toEqual(half);
+  });
+
   it("drops a bad column and a doubled key on read, not the whole strip", () => {
     localStorage.setItem(
       LAYOUT_KEY,

@@ -233,7 +233,10 @@ export function WideLayout({ widthClass, paneId, scope, agent, focused, fold = "
   const widthChoice = wide && hasWidthChoice(stripWidth, MIN_PANE_WIDTH);
 
   const shownOf = (s: SpaceStrip) => s.cols.filter((c) => c.key === s.focus || byColumn.has(c.key));
-  const fractionsOf = (s: SpaceStrip) => shownOf(s).map((c) => (wide ? PRESET_FRACTION[shownPreset(c.preset, allowed)] : 1));
+  const fractionsOf = (s: SpaceStrip) => {
+    const columns = shownOf(s);
+    return columns.map((c) => wide ? PRESET_FRACTION[shownPreset(c.preset, allowed, columns.length)] : 1);
+  };
   const shown = shownOf(strip);
   const framed = shown.length > 1;
   const fractions = fractionsOf(strip);
@@ -280,7 +283,7 @@ export function WideLayout({ widthClass, paneId, scope, agent, focused, fold = "
     if (drawn !== signature) claimGlide(drawn);
     setSpaceStrip(spaceKey, next);
   };
-  const cycle = (key: string) => resize(cycleWidth(strip, key, allowed));
+  const cycle = (key: string) => resize(cycleWidth(strip, key, allowed, shown.length));
   const moveSpace = (by: -1 | 1) => {
     const target = spaces[spaceAt + by];
     const targetKey = spaceKeys[spaceAt + by];
@@ -352,7 +355,7 @@ export function WideLayout({ widthClass, paneId, scope, agent, focused, fold = "
     if (pane !== undefined && to !== focusAt) goTo(pane);
   };
   const stepWidthOf = (by: -1 | 1) => {
-    if (strip.focus !== null) resize(stepWidth(strip, strip.focus, allowed, by));
+    if (strip.focus !== null) resize(stepWidth(strip, strip.focus, allowed, by, shown.length));
   };
   const focusedKey = strip.focus;
   useShortcutHandler("toggle_sidebar", book ? undefined : () => setSidebarOpen(!open));
@@ -704,7 +707,7 @@ export function WideLayout({ widthClass, paneId, scope, agent, focused, fold = "
             {visible.flatMap((c, i) => {
               const isFocus = c.key === strip.focus;
               const pane = byColumn.get(c.key);
-              const preset = widthChoice ? shownPreset(c.preset, allowed) : null;
+              const preset = widthChoice ? shownPreset(c.preset, allowed, shown.length) : null;
               const controls = (
                 <ColumnControls preset={preset} onCycle={() => cycle(c.key)} onRemove={() => remove(c.key)} removable={shown.length > 1} />
               );

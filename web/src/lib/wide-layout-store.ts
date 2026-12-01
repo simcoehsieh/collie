@@ -63,7 +63,10 @@ function parseStrip(raw: JsonValue | undefined): SpaceStrip | null {
   for (const c of cols) {
     const col = asJsonObject(c);
     const key = asJsonString(col?.key);
-    const preset = presetOf(asJsonString(col?.preset));
+    const word = asJsonString(col?.preset);
+    // The original layout saved a lone pane as half even before the user touched its width.
+    const legacyDefault = obj.version === undefined && cols.length === 1 && word === "half";
+    const preset = legacyDefault || word === "auto" ? "auto" : presetOf(word);
     if (key === undefined || key === "" || seen.has(key) || preset === undefined) continue;
     seen.add(key);
     kept.push({ key, preset });
@@ -114,7 +117,8 @@ export function setSpaceStrip(spaceKey: string, strip: SpaceStrip): void {
   const kept = entries.slice(Math.max(0, entries.length - (MAX_SPACES - 1)));
   const stored: SpaceStrip = { cols: strip.cols.slice(0, MAX_COLUMNS), focus: strip.focus };
   spaces = new Map([...kept, [spaceKey, stored]]);
-  writeStorage(LAYOUT_KEY, JSON.stringify(Object.fromEntries(spaces)));
+  const saved = Object.fromEntries([...spaces].map(([key, value]) => [key, { ...value, version: 2 }]));
+  writeStorage(LAYOUT_KEY, JSON.stringify(saved));
   emit();
 }
 

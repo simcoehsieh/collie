@@ -90,8 +90,8 @@ export type Preset = "half" | "fourfifths" | "full";
 
 export const PRESETS: readonly Preset[] = ["half", "fourfifths", "full"];
 
-/** A newly opened column's width. */
-export const NEW_COLUMN_PRESET: Preset = "half";
+/** An automatically sized column fills the strip alone and shares it when another pane opens. */
+export const NEW_COLUMN_PRESET = "auto";
 
 export const PRESET_FRACTION = {
   half: 1 / 2,
@@ -134,7 +134,8 @@ export function nextPreset(p: Preset, allowed: readonly Preset[] = PRESETS): Pre
 }
 
 /** The preset a column is drawn at: its own when allowed, else the next wider one that is. */
-export function shownPreset(p: Preset, allowed: readonly Preset[]): Preset {
+export function shownPreset(stored: Column["preset"], allowed: readonly Preset[], visibleColumns = 1): Preset {
+  const p = stored === "auto" ? (visibleColumns === 1 ? "full" : "half") : stored;
   if (allowed.includes(p)) return p;
   const from = PRESETS.indexOf(p);
   return PRESETS.slice(from + 1).find((q) => allowed.includes(q)) ?? "full";
@@ -187,7 +188,7 @@ export function spacesInOrder(agents: readonly AgentView[], shells: readonly Age
 export interface Column {
   /** The pane's full address ({@link columnKeyOf}). */
   readonly key: string;
-  readonly preset: Preset;
+  readonly preset: Preset | "auto";
 }
 
 /** One space's strip: its columns, and the pane it last had in focus (null before the first). */
@@ -257,10 +258,10 @@ export function insertAt(strip: SpaceStrip, key: string, index: number): SpaceSt
 }
 
 /** The width button: the next allowed preset for one column. The focus stays where it is. */
-export function cycleWidth(strip: SpaceStrip, key: string, allowed: readonly Preset[]): SpaceStrip {
+export function cycleWidth(strip: SpaceStrip, key: string, allowed: readonly Preset[], visibleColumns = strip.cols.length): SpaceStrip {
   return {
     ...strip,
-    cols: strip.cols.map((c) => (c.key === key ? { ...c, preset: nextPreset(shownPreset(c.preset, allowed), allowed) } : c)),
+    cols: strip.cols.map((c) => (c.key === key ? { ...c, preset: nextPreset(shownPreset(c.preset, allowed, visibleColumns), allowed) } : c)),
   };
 }
 
@@ -268,11 +269,11 @@ export function cycleWidth(strip: SpaceStrip, key: string, allowed: readonly Pre
  * One step along the allowed widths, narrower (`by` -1) or wider (+1), for the keyboard. Unlike the
  * button it does not wrap: it stops at the narrowest and at Full, and gives back the same strip there.
  */
-export function stepWidth(strip: SpaceStrip, key: string, allowed: readonly Preset[], by: -1 | 1): SpaceStrip {
+export function stepWidth(strip: SpaceStrip, key: string, allowed: readonly Preset[], by: -1 | 1, visibleColumns = strip.cols.length): SpaceStrip {
   const ladder = PRESETS.filter((p) => allowed.includes(p));
   const column = strip.cols.find((c) => c.key === key);
   if (column === undefined) return strip;
-  const next = ladder[ladder.indexOf(shownPreset(column.preset, allowed)) + by];
+  const next = ladder[ladder.indexOf(shownPreset(column.preset, allowed, visibleColumns)) + by];
   if (next === undefined) return strip;
   return { ...strip, cols: strip.cols.map((c) => (c.key === key ? { ...c, preset: next } : c)) };
 }

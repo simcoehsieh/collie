@@ -13,6 +13,8 @@ stays true).
 
 ## On top of 1.30.1
 
+- **A single desktop pane fills the workspace.** Opening another pane beside it splits the space. The width control remembers a manual choice.
+
 - **Cloudflare Access can sign browsers in directly.** Set `COLLIE_ACCESS_REPLACES_PAIRING=1` with the Access team, application audience and allowed emails to open Meow without a pairing code.
 
 Merged upstream v1.30.1 (2026-11-27, with v1.28.0 through v1.30.0 under it): 10 releases, 2620 commits,

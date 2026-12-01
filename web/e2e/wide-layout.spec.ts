@@ -1,6 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { en } from "@/lib/i18n/messages/en";
+import { columnKeyOf, spaceKeyOf } from "@/lib/wide-layout";
 import { fixtureSnapshot } from "@/test/handlers";
 
 import { installApiStub } from "./fixtures/api";
@@ -70,6 +71,50 @@ test("on a desktop window the focused pane's belt pins the Actions button, which
   const toggle = page.locator('[data-slot="sidebar-toggle"]');
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   expect(await toggle.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+});
+
+async function expectFullDesktopPane(page: Page) {
+  const strip = page.locator('[data-slot="strip"]');
+  const column = strip.locator("section[data-col-key]");
+  await expect(column).toHaveCount(1);
+  await expect(column).toBeVisible();
+  await expect.poll(() => strip.evaluate((el) => {
+    const bounds = el.getBoundingClientRect();
+    const pane = el.querySelector("section[data-col-key]")!.getBoundingClientRect();
+    const add = el.querySelector('[data-slot="add-column"]')!.getBoundingClientRect();
+    return Math.abs(pane.left - bounds.left) < 1 && Math.abs(pane.right - bounds.right) < 1 && add.left >= bounds.right - 1;
+  })).toBe(true);
+}
+
+test("a single desktop pane fills the strip until another pane is added", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/pane/w2:p1");
+  await expectFullDesktopPane(page);
+
+  // The add tile remains reachable by scrolling the strip to its right end.
+  const add = page.getByRole("button", { name: en["wide.add.label"], exact: true });
+  await add.scrollIntoViewIfNeeded();
+  await add.click();
+  await page.locator('[data-slot="add-row"]').getByRole("button").click();
+
+  const strip = page.locator('[data-slot="strip"]');
+  await expect(strip.locator("section[data-col-key]")).toHaveCount(2);
+  await expect.poll(() => strip.evaluate((el) => {
+    const [left, right] = Array.from(el.querySelectorAll("section[data-col-key]"), (c) => c.getBoundingClientRect());
+    const bounds = el.getBoundingClientRect();
+    return Math.abs(left.left - bounds.left) < 1 && Math.abs(right.right - bounds.right) < 1 && Math.abs(left.width - right.width) < 1;
+  })).toBe(true);
+});
+
+test("upgrading a saved single half-width desktop pane opens it at full width", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const pane = fixtureSnapshot.agents[0];
+  const places = { scope: {}, sessions: fixtureSnapshot.sessions };
+  await page.addInitScript(({ space, col }) => {
+    localStorage.setItem("collie:wide-layout:v1", JSON.stringify({ [space]: { cols: [{ key: col, preset: "half" }], focus: col } }));
+  }, { space: spaceKeyOf(pane, places), col: columnKeyOf(pane, places) });
+  await page.goto("/pane/w1:p1");
+  await expectFullDesktopPane(page);
 });
 
 // THE BELT UNDER A MOUSE WHEEL. The Belt is a sideways scroller with no scrollbar, and a wheel turns vertically,

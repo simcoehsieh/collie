@@ -808,12 +808,16 @@ describe("the add column", () => {
   };
 
   it("always ends the strip, after the last column, as wide as the room it leaves and never under a pane", async () => {
-    // One column at 1/2 of 880: the add column is the other half.
+    // The single pane starts full. Its trailing add column is reachable by scrolling.
     const { container } = await mount("w1:p1", 1200);
     const strip = q(container, '[data-slot="strip"]')!;
     expect(strip.lastElementChild).toBe(addColumn(container));
     expect(addColumn(container)?.style.flex).toBe("0 0 440px");
     const widthButton = () => within(columns(container)[0]!).getByRole("button", { name: /^Width / });
+    expect(widthButton().textContent).toBe("Full");
+    expect(columns(container)[0]?.style.flex).toBe("0 0 100%");
+    fireEvent.click(widthButton());
+    await waitFor(() => expect(widthButton().textContent).toBe("1/2"));
     fireEvent.click(widthButton());
     await waitFor(() => expect(widthButton().textContent).toBe("4/5"));
     // 1/5 of 880 is under a pane: the add column is a pane wide, so the strip scrolls to it.
