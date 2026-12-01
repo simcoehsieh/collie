@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from "react";
 
 import { LIST_ROW_CORNERS, ListGroup } from "@/components/ui/list-group";
+import { TokenLine } from "@/components/ui/token-line";
 import { SectionLabel } from "@/components/ui/section-label";
 import { ToggleButton } from "@/components/ui/toggle-button";
 import { useLocale } from "@/hooks/use-locale";
@@ -23,13 +24,14 @@ import {
   highlightDiffNow,
   languageForPath,
   type RowTokens,
-  type SyntaxToken,
 } from "@/lib/diff-highlight";
 import { parseUnifiedDiff, type DiffRow } from "@/lib/unified-diff";
 import { cn } from "@/lib/utils";
 import { FOCUS_RING, FOCUS_RING_INSET, HOVER_FILL } from "@/components/ui/button";
 import { NAV_ROW_HEIGHT } from "@/components/ui/nav-row";
 import { Icon } from "@/components/icons/icon";
+
+export { TokenLine };
 
 // The Changes view's two drawings (ADR 0065): the list of changed files, grouped by repo, and one
 // file's diff as monospace rows, syntax-coloured once sugar-high loads. Presentational only, so the
@@ -808,41 +810,6 @@ const ROW_TONE = {
 
 const SIGN = { add: "+", del: "−", context: " " } as const;
 const SIGN_TONE = { add: "text-status-done", del: "text-status-blocked", context: "" } as const;
-
-/**
- * The ink per token kind (`--syntax-*` in index.css, AA on plain and tinted rows in both themes).
- * Colour only: no weight and no italic, so a coloured line has the same glyphs and the same line
- * boxes as the plain one it replaces. Kinds with no entry keep the row's own ink.
- */
-const TOKEN_TONE = new Map<SyntaxToken["type"], string>([
-  ["keyword", "text-syntax-keyword"],
-  ["string", "text-syntax-string"],
-  ["class", "text-syntax-constant"],
-  ["property", "text-syntax-property"],
-  ["entity", "text-syntax-entity"],
-  ["comment", "text-syntax-comment"],
-]);
-
-/**
- * A line's tokens as spans, neighbours of the same ink merged into one. Text nodes only.
- *
- * Exported so a view outside this file colours its lines with THIS ink map rather than a copy of it
- * (the Chat card's unnumbered diff does). One token kind, one colour, wherever a diff is drawn.
- */
-export function TokenLine({ tokens }: { tokens: readonly SyntaxToken[] }) {
-  const runs: { tone: string | undefined; text: string }[] = [];
-  for (const token of tokens) {
-    const tone = TOKEN_TONE.get(token.type);
-    const last = runs.at(-1);
-    if (last && last.tone === tone) last.text += token.value;
-    else runs.push({ tone, text: token.value });
-  }
-  return runs.map((run, i) => (
-    <span key={i} className={run.tone}>
-      {run.text}
-    </span>
-  ));
-}
 
 /**
  * The rows' syntax tokens, once sugar-high has loaded, or null until then and for a file with no

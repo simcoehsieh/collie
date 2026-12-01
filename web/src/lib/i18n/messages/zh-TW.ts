@@ -430,6 +430,8 @@ export const zhTW: Dictionary = {
     "啟用後點擊鏡像任意位置都會彈出鍵盤。關閉後鏡像以文件模式互動，僅點擊輸入框時喚出鍵盤。",
   "settings.display.fullReply.hint":
     "Agent 的終端機不保留回捲緩衝，較長回覆的開頭會遺失。啟用後會從 Agent 自身的記錄取出完整回覆，取代它所覆蓋的那幾行。",
+  "settings.display.transcriptFirst": "新的代理程式窗格預設開啟對話",
+  "settings.display.transcriptFirstHint": "在終端機檢視中，窗格有對話紀錄且尚未選過檢視時生效。",
   "settings.display.rawTerminal.label": "原始終端機",
   "settings.display.rawTerminal.hint":
     "僅顯示純終端機鏡像，隱藏提示按鈕與狀態列。適用於對話框呈現異常時透過按鍵手動操作。",

@@ -440,6 +440,8 @@ export const ja: Dictionary = {
     "有効時はターミナル領域のタップでキーボードが開きます。無効時はテキスト選択が優先され、キーボードは入力欄タップ時のみ開きます。",
   "settings.display.fullReply.hint":
     "エージェントのターミナルはスクロールバックを保持しないため、長い返答は冒頭が失われます。有効時はエージェント自身のログから全文を表示し、該当する行を置き換えます。",
+  "settings.display.transcriptFirst": "新しいエージェントペインを会話で開く",
+  "settings.display.transcriptFirstHint": "ターミナル表示で、会話履歴があり表示方法をまだ選んでいないペインに適用します。",
   "settings.display.rawTerminal.label": "未加工ターミナル",
   "settings.display.rawTerminal.hint":
     "プロンプトボタンやステータス表示を除いた素の出力を表示します。ダイアログの表示崩れを手動で制御する際に使用します。",

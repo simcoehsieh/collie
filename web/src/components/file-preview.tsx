@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons/icon";
 
 import { MarkdownText, type ImageResolver, type LinkResolver } from "@/components/markdown-text";
-import { TokenLine } from "@/components/changes-view";
+import { TokenLine } from "@/components/ui/token-line";
 import { ImageFrame } from "@/components/ui/image-frame";
 import { useLocale } from "@/hooks/use-locale";
 import type { FileImageAnswer } from "@/lib/api";
 import { fileVersionOf, type ImageVersion } from "@/lib/file-image-cache";
-import { HIGHLIGHT_MAX_LINES, highlightFile, highlightFileNow, languageForPath, type RowTokens } from "@/lib/diff-highlight";
+import { useFileTokens } from "@/hooks/use-file-tokens";
+import { languageForPath } from "@/lib/diff-highlight";
 import { resolveFileLink, resolveImageSrc } from "@/lib/files-link";
 import {
   RENDER_MAX_LINES,
@@ -77,35 +78,6 @@ function countLines(text: string): number {
 // ── Source ─────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * The lines' syntax tokens, once sugar-high has loaded, or null until then and for a file with no
- * known language or one past the cap. The first file of a language draws plain and takes colour when
- * the highlighter arrives; after that the colour is computed in the same render as the rows.
- */
-function useFileTokens(lines: readonly string[], path: string): RowTokens | null {
-  const lang = languageForPath(path);
-  const colourable = lang !== null && lines.length <= HIGHLIGHT_MAX_LINES;
-  const now = useMemo(() => (colourable && lang !== null ? highlightFileNow(lines, lang) : null), [colourable, lines, lang]);
-  const [done, setDone] = useState<{ lines: readonly string[]; tokens: RowTokens } | null>(null);
-  useEffect(() => {
-    if (!colourable || lang === null || now !== null) return;
-    let live = true;
-    const colour = async () => {
-      try {
-        const tokens = await highlightFile(lines, lang);
-        if (live) setDone({ lines, tokens });
-      } catch {
-        // No highlighter (offline, a stale chunk): the plain lines are the whole answer.
-      }
-    };
-    void colour();
-    return () => {
-      live = false;
-    };
-  }, [colourable, now, lines, lang]);
-  return now ?? (done?.lines === lines ? done.tokens : null);
-}
-
-/**
  * A file as monospace lines with one number gutter. Long lines WRAP, anywhere, so a minified file
  * cannot push the page wide. The gutter is sized once by the widest number, so no line's text starts
  * at a different x. Ligatures are off: source is read character by character.
@@ -117,7 +89,7 @@ function useFileTokens(lines: readonly string[], path: string): RowTokens | null
  */
 export function SourceView({ text, path, line }: { text: string; path: string; line?: number }) {
   const lines = useMemo(() => splitLines(text), [text]);
-  const syntax = useFileTokens(lines, path);
+  const syntax = useFileTokens(lines, languageForPath(path));
   const shown = lines.length > RENDER_MAX_LINES ? lines.slice(0, RENDER_MAX_LINES) : lines;
   const gutter = { width: `calc(${Math.max(String(shown.length).length, 2)}ch + 0.5rem)` };
   const target = line !== undefined && line >= 1 && line <= shown.length ? line - 1 : -1;

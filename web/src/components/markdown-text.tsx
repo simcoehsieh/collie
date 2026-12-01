@@ -1,7 +1,9 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useContext, useMemo, useState, type ReactNode } from "react";
 
 import { useFileLinks, type FileLinkTarget } from "@/components/file-links";
 import { CopyableBlock } from "@/components/ui/copyable-block";
+import { ReplyCode } from "@/components/reply-code";
+import { ReplyTable } from "@/components/reply-table";
 import { MathText } from "@/components/math-text";
 import { WalkyIdChip, WalkyIds } from "@/components/walky-id-chip";
 import { useWalkyChips } from "@/components/walky-log";
@@ -15,6 +17,7 @@ import { findBareUrls, headingAnchors, parseMarkdown, spansText, type MdBlock, t
 import { closeStretch, composeStretches, liftStretches, parseStretches, stretches as allStretches } from "@/lib/stretch";
 import { splitHighlight } from "@/lib/transcript-search";
 import type { MdMath } from "@/lib/markdown-math";
+import "./reply-prose.css";
 
 // Renders the Markdown AST as React elements. Every string from the log reaches the DOM as a TEXT
 // NODE — there is no `dangerouslySetInnerHTML` here and there must never be one. That is the repo's
@@ -27,6 +30,16 @@ import type { MdMath } from "@/lib/markdown-math";
 // The active find query, threaded via context rather than a prop drilled through every nested span —
 // highlighting is a cross-cutting display concern, and the AST walk is already recursive.
 const QueryContext = createContext("");
+const ReplyFigure = lazy(() => import("./reply-figure").then((m) => ({ default: m.ReplyFigure })));
+
+function FencedBlock({ text, lang, className }: { text: string; lang: string; className: string }) {
+  const query = useContext(QueryContext);
+  const code = <ReplyCode text={text} lang={lang} query={query} className={className} />;
+  // Find includes Mermaid syntax and IDs which need not appear in the picture.
+  const needle = query.trim().toLowerCase();
+  if (lang.toLowerCase() !== "mermaid" || (needle && text.toLowerCase().includes(needle))) return code;
+  return <Suspense fallback={code}><ReplyFigure text={text} lang={lang} className={className} /></Suspense>;
+}
 
 // A find hit, as text or as a whole formula. One class string for both, on the theme token `--find`
 // (DESIGN.md §13), the same ground `ui/match-text.tsx` marks matched letters with.
@@ -630,6 +643,8 @@ function Block({ block, anchor, variant }: { block: MdBlock; anchor: string | nu
         const cls = DOCUMENT_HEADING_CLASS.get(block.level) ?? DOCUMENT_HEADING_FALLBACK;
         return (
           <div
+            role="heading"
+            aria-level={block.level}
             id={anchor ?? undefined}
             data-heading-level={block.level}
             className={`${cls} first:mt-0 ${anchor === null ? "" : "scroll-mt-28"}`}
@@ -641,7 +656,7 @@ function Block({ block, anchor, variant }: { block: MdBlock; anchor: string | nu
       if (look.prose === "15-headings") {
         const large = HEADING_CLASS_LARGE.get(block.level) ?? "mt-5 text-[length:calc(var(--text-sm)+1px)] font-semibold";
         return (
-          <div id={anchor ?? undefined} className={`${large} leading-snug first:mt-0 ${anchor === null ? "" : "scroll-mt-28"}`}>
+          <div role="heading" aria-level={block.level} id={anchor ?? undefined} className={`${large} leading-snug first:mt-0 ${anchor === null ? "" : "scroll-mt-28"}`}>
             <Spans spans={block.spans} />
           </div>
         );
@@ -650,19 +665,13 @@ function Block({ block, anchor, variant }: { block: MdBlock; anchor: string | nu
       // `scroll-mt-28` clears the Files screen's sticky file bar, so a tap on `#install` leaves the
       // heading in view and not behind it. Harmless where nothing sticks.
       return (
-        <div id={anchor ?? undefined} className={`${cls} mt-1 leading-snug ${anchor === null ? "" : "scroll-mt-28"}`}>
+        <div role="heading" aria-level={block.level} id={anchor ?? undefined} className={`${cls} mt-1 leading-snug ${anchor === null ? "" : "scroll-mt-28"}`}>
           <Spans spans={block.spans} />
         </div>
       );
     }
     case "code":
-      return (
-        <CopyableBlock text={block.text}>
-          <pre className={CODE_CLASS[look.code]}>
-            <Hit text={block.text} />
-          </pre>
-        </CopyableBlock>
-      );
+      return <FencedBlock text={block.text} lang={block.lang} className={CODE_CLASS[look.code]} />;
     case "list": {
       const Tag = block.ordered ? "ol" : "ul";
       // `leading-relaxed`, the same as a paragraph. Without it a list took `text-sm`'s own 20px line
@@ -691,7 +700,9 @@ function Block({ block, anchor, variant }: { block: MdBlock; anchor: string | nu
           ))}
         </blockquote>
       );
-    case "table":
+    case "table": {
+      if (look.table === "aligned") return <ReplyTable block={block} Cell={Spans} />;
+      const cells = TABLE_CELL[look.table];
       // Columns can't be made to fit a phone, so the table keeps its real widths and pans inside its
       // own scroller — the same thing a mobile browser does with a table on any normal page.
       return (
@@ -706,7 +717,7 @@ function Block({ block, anchor, variant }: { block: MdBlock; anchor: string | nu
                   {block.header.map((cell, i) => (
                     <th
                       key={i}
-                      className={`${TABLE_CELL[look.table].th} ${ALIGN_CLASS.get(block.align[i] ?? "left") ?? "text-left"}`}
+                      className={`${cells.th} ${ALIGN_CLASS.get(block.align[i] ?? "left") ?? "text-left"}`}
                     >
                       <Spans spans={cell} />
                     </th>
@@ -715,11 +726,11 @@ function Block({ block, anchor, variant }: { block: MdBlock; anchor: string | nu
               </thead>
               <tbody>
                 {block.rows.map((row, r) => (
-                  <tr key={r} className={TABLE_CELL[look.table].tr || undefined}>
+                  <tr key={r} className={cells.tr || undefined}>
                     {row.map((cell, c) => (
                       <td
                         key={c}
-                        className={`${TABLE_CELL[look.table].td} ${ALIGN_CLASS.get(block.align[c] ?? "left") ?? "text-left"}`}
+                        className={`${cells.td} ${ALIGN_CLASS.get(block.align[c] ?? "left") ?? "text-left"}`}
                       >
                         <Spans spans={cell} />
                       </td>
@@ -731,6 +742,7 @@ function Block({ block, anchor, variant }: { block: MdBlock; anchor: string | nu
           </div>
         </CopyableBlock>
       );
+    }
     case "rule":
       return <hr className="border-border" />;
     default:
@@ -807,7 +819,7 @@ export function MarkdownText({
         <ImageContext.Provider value={resolveImage ?? null}>
           <StretchControlContext.Provider value={control}>
             <LinkTargetsContext.Provider value={showLinkTargets}>
-              <div className={`font-content space-y-2 ${size} break-words ${className ?? ""}`}>
+              <div className={`font-content space-y-2 ${size} break-words ${stretches ? "reply-prose" : ""} ${className ?? ""}`}>
                 {blocks.map((block, i) => (
                   <Block key={i} block={block} anchor={anchors?.[i] ?? null} variant={variant} />
                 ))}

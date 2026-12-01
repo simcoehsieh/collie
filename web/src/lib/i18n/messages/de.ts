@@ -457,6 +457,8 @@ export const de: Dictionary = {
     "Aktiv: Antippen des Spiegels öffnet überall die Tastatur. Deaktiviert: Spiegel bleibt Textanzeige, Tastatur öffnet nur im Eingabefeld.",
   "settings.display.fullReply.hint":
     "Das Terminal eines Agenten hat keinen Verlaufspuffer, daher fehlt bei langen Antworten der Anfang. Aktiv: Die Antwort erscheint vollständig aus dem Protokoll des Agenten und ersetzt die abgeschnittenen Zeilen.",
+  "settings.display.transcriptFirst": "Neue Agentenfenster im Transkript öffnen",
+  "settings.display.transcriptFirstHint": "Gilt in der Terminalansicht für Fenster mit einer Unterhaltung und ohne gespeicherte Ansicht.",
   "settings.display.rawTerminal.label": "Rohes Terminal",
   "settings.display.rawTerminal.hint":
     "Zeigt den reinen Terminal-Puffer ohne Buttons, Rahmen oder Statusleisten. Gedacht für falsch dargestellte TUI-Dialoge zur manuellen Tastensteuerung.",

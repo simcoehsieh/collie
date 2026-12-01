@@ -6,7 +6,7 @@ import { KeyBoardEditor } from "@/components/key-board-editor";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
-import { useDashPrefs } from "@/hooks/use-dash-prefs";
+import { useDashPrefs, updateDashPrefs } from "@/hooks/use-dash-prefs";
 import { CHAT_FONT_MAX, CHAT_FONT_MIN, useDisplayPrefs } from "@/hooks/use-display-prefs";
 import { useLocale } from "@/hooks/use-locale";
 import { t, type MessageKey } from "@/lib/i18n";
@@ -57,6 +57,15 @@ export function ShortFormControl() {
   const { prefs, setStretchText } = useDisplayPrefs();
   return (
     <SwitchCard icon="message-agent" label="settings.display.shortForm.label" hint="settings.display.shortForm.hint" checked={prefs.stretchText} onChange={setStretchText} />
+  );
+}
+
+export function TranscriptFirstControl() {
+  useLocale();
+  const { prefs } = useDashPrefs();
+  return (
+    <SwitchCard icon="message-agent" label="settings.display.transcriptFirst" hint="settings.display.transcriptFirstHint"
+      checked={prefs.transcriptFirst === true} onChange={(on) => updateDashPrefs({ transcriptFirst: on })} />
   );
 }
 

@@ -66,7 +66,7 @@ describe("MarkdownText blockquotes", () => {
     expect(within(quote).getByText("Renames the settings page.").tagName).toBe("P");
     expect(quote.className).toContain("[&>:is(p,ul,ol)]:italic");
     expect(quote.className).not.toMatch(/(^|\s)italic(\s|$)/);
-    expect(within(quote).getByText("bun run build").tagName).toBe("PRE");
+    expect(quote.querySelector("pre code")?.textContent).toBe("bun run build");
   });
 });
 

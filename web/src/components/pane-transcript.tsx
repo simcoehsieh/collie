@@ -17,7 +17,7 @@ import {
 
 import { TodoCard } from "@/components/todo-card";
 import { TranscriptView } from "@/components/transcript-view";
-import { usePaneTranscript } from "@/hooks/use-pane-transcript";
+import { usePaneTranscript, type PaneTranscriptState } from "@/hooks/use-pane-transcript";
 import { useLocale } from "@/hooks/use-locale";
 import { fetchPaneDiff } from "@/lib/api";
 import { awayFacts, factsAreEmpty, isAway, type AwayFacts } from "@/lib/away";
@@ -205,44 +205,32 @@ function AwayCard({
   );
 }
 
-/**
- * The pane's thread — the default view of an agent pane.
- *
- * `mirrorText` is passed in and read for ONE thing: its stillness is what triggers a re-read of the
- * journal (hooks/use-pane-transcript.ts). Nothing here renders it.
- */
-export function PaneTranscript({
-  paneId,
-  scope,
-  agent,
-  working,
-  mirrorText,
-  lastSeenAt,
-  onShowTerminal,
-  onOpenArtifact,
-}: {
+interface PaneTranscriptProps {
   paneId: string;
   scope?: Scope;
   /** The pane's agent name, for the per-turn brand icon. */
   agent?: string;
   /** Is the pane still moving — drives both the live hint and the tool cards' `in_progress`. */
   working: boolean;
-  /** The mirror as displayed. Its STILLNESS is the fetch trigger; its content is not read. */
-  mirrorText: string;
   /** The shared seen watermark (.adr/0003) — what "while you were away" is measured from. */
   lastSeenAt?: number;
   /** Hand the screen to the mirror. The transcript must never be a view you can get stuck in. */
   onShowTerminal: () => void;
   /** FORK: a tap on an artifact card under a turn — the pane view routes it (lib/artifacts.ts). */
   onOpenArtifact?: (artifact: ArtifactView) => void;
-}) {
+}
+
+/** A standalone thread. The pane screen also uses this reader to decide when its default can open. */
+export function PaneTranscript({ mirrorText, ...props }: PaneTranscriptProps & { mirrorText: string }) {
+  const transcript = usePaneTranscript({ paneId: props.paneId, scope: props.scope, enabled: true, mirrorText });
+  return <PaneTranscriptContent {...props} transcript={transcript} />;
+}
+
+export function PaneTranscriptContent({
+  paneId, scope, agent, working, lastSeenAt, onShowTerminal, onOpenArtifact, transcript,
+}: PaneTranscriptProps & { transcript: PaneTranscriptState }) {
   useLocale();
-  const { entries, hasMore, loading, loadOlder, ready, unavailable } = usePaneTranscript({
-    paneId,
-    scope,
-    enabled: true,
-    mirrorText,
-  });
+  const { entries, hasMore, loading, loadOlder, ready, unavailable } = transcript;
 
   const [renderCount, setRenderCount] = useState(INITIAL_RENDER);
   // A different pane starts its window again — this component is not keyed by pane, the route is.

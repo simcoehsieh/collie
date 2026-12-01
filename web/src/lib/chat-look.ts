@@ -22,7 +22,7 @@ export interface ChatLook {
   /** E. A fenced code block. */
   readonly code: "today" | "neutral" | "neutral-12";
   /** F. A Markdown table. */
-  readonly table: "today" | "rules" | "bands";
+  readonly table: "today" | "rules" | "bands" | "aligned";
   /** G. The size of agent prose, and its headings. */
   readonly prose: "today" | "15" | "15-headings";
   /** H. Notices, the compaction line and the top-of-thread line. */
@@ -42,7 +42,7 @@ export const CHAT_LOOK: ChatLook = {
   agentHead: "today",
   steps: "ground",
   code: "neutral-12",
-  table: "today",
+  table: "aligned",
   prose: "today",
   quiet: "divided",
   chip: "today",

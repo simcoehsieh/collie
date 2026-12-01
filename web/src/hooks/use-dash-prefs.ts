@@ -155,6 +155,8 @@ export interface DashPrefs {
    * See lib/pane-view.ts for why it is one per-device value and not a per-pane override.
    */
   paneView: PaneView;
+  /** In Terminal view, show a readable transcript on panes without a saved choice. */
+  transcriptFirst?: boolean;
   /**
    * Whether the belt's Zoom pill is drawn in the Screen view (`screen`) or never (`off`). `null` is
    * "never chosen": the active theme's `zoom` word decides, and without one the pill shows in the
@@ -214,6 +216,7 @@ const DEFAULTS: DashPrefs = {
   showCompactions: false,
   paneOrder: "place",
   paneView: DEFAULT_PANE_VIEW,
+  transcriptFirst: false,
   zoomPill: null,
   pageZoom: true,
   usageRow: DEFAULT_USAGE_ROW,
@@ -302,6 +305,7 @@ export function coerceDashPrefs(raw: JsonValue | undefined): DashPrefs {
     showCompactions: asJsonBoolean(p.showCompactions) ?? DEFAULTS.showCompactions,
     paneOrder: coercePaneOrder(p.paneOrder),
     paneView: coercePaneView(p.paneView),
+    transcriptFirst: p.transcriptFirst === true,
     zoomPill: coerceZoomPill(p.zoomPill),
     pageZoom: asJsonBoolean(p.pageZoom) ?? DEFAULTS.pageZoom,
     usageRow: coerceUsageRow(p.usageRow),

@@ -389,6 +389,8 @@ export const it: PartialDictionary = {
   "settings.display.tapToType.label": "Tocca per scrivere",
   "settings.display.tapToType.hint": "Attivo: toccare il mirror ovunque apre la tastiera. Disattivo: tocca il testo senza aprire la tastiera, che si apre solo dal compositore.",
   "settings.display.fullReply.hint": "Il terminale dell'agente non ha cronologia, quindi una risposta lunga perde l'inizio. Attivo: mostra la risposta per intero dal registro dell'agente.",
+  "settings.display.transcriptFirst": "Apri i nuovi riquadri degli agenti nella trascrizione",
+  "settings.display.transcriptFirstHint": "Nella vista Terminale si applica ai riquadri con una conversazione e senza una vista salvata.",
   "settings.display.rawTerminal.label": "Terminale grezzo",
   "settings.display.rawTerminal.hint": "Mostra il mirror semplice: nessun pulsante per i prompt, nessuna barra di stato. Usalo se una finestra ha problemi grafici e vuoi gestirla da Tasti.",
   "settings.display.textSize.label": "Dimensione testo",

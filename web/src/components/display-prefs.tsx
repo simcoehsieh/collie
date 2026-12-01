@@ -56,6 +56,8 @@ export interface PaneViewControl {
    * (ADR 0099 point 9). Absent reads as true, a pane with a terminal to switch to.
    */
   terminalOffered?: boolean;
+  /** The fork's default for panes without a saved Transcript or Terminal choice. */
+  transcriptFirst?: { on: boolean; change(on: boolean): void };
   /** Whether the stream draws the agent's tool calls. Settings → Look and feel writes the same value. */
   showToolCalls: boolean;
   setShowToolCalls: (on: boolean) => void;
@@ -259,6 +261,13 @@ export function DisplayPrefsContent({
   return (
     <div data-slot="list-group">
       {paneView && paneView.terminalOffered !== false && <ViewRow view={paneView} />}
+      {paneView?.transcriptFirst && paneView.chosen === "terminal" && paneView.terminalOffered !== false && (
+        <Row
+          label={t("settings.display.transcriptFirst")}
+          htmlFor="pref-transcript-first"
+          control={<Switch id="pref-transcript-first" checked={paneView.transcriptFirst.on} onCheckedChange={paneView.transcriptFirst.change} />}
+        />
+      )}
       {chat && paneView ? (
         <>
           <TextSizeRow

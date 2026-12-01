@@ -133,7 +133,7 @@ describe("Markdown equations with KaTeX", () => {
     const { container } = render(<MarkdownText text={'<img src=x onerror="alert(1)">\n\n```latex\n$$x^2$$\n```\n\n`$x$`'} />);
     expect(container.querySelector("img, math")).toBeNull();
     expect(container.querySelector("pre")?.textContent).toBe("$$x^2$$");
-    expect(container.querySelector("code")?.textContent).toBe("$x$");
+    expect(container.querySelector("p code")?.textContent).toBe("$x$");
   });
 
   it("copies the display equation's exact source, including delimiters", async () => {

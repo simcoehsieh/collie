@@ -62,6 +62,7 @@ const LIST = [
   { id: "chat.shortForm", label: "settings.display.shortForm.label", hint: "settings.display.shortForm.hint", kind: "switch", scope: "device", page: "chat", group: "both", store: blob(DISPLAY, "stretchText"), also: ["pane-display"], words: words("settings.words.stretchtext") },
   { id: "chat.toolCalls", label: "settings.tools.title", hint: "settings.tools.description", kind: "switch", scope: "device", page: "chat", group: "chat", store: blob(DASH, "showToolCalls"), also: ["pane-display"] },
   { id: "chat.compactions", label: "settings.compactions.title", hint: "settings.compactions.description", kind: "switch", scope: "device", page: "chat", group: "chat", store: blob(DASH, "showCompactions"), also: ["pane-display"] },
+  { id: "chat.transcriptFirst", label: "settings.display.transcriptFirst", hint: "settings.display.transcriptFirstHint", kind: "switch", scope: "device", page: "chat", group: "terminal", store: blob(DASH, "transcriptFirst"), also: ["pane-display"] },
   { id: "chat.wrap", label: "settings.display.wrap.label", hint: "settings.display.wrap.hint", kind: "switch", scope: "device", page: "chat", group: "terminal", store: blob(DISPLAY, "wrap"), also: ["pane-display"] },
   { id: "chat.wholeReply", label: "settings.display.wholeReply.label", hint: "settings.display.fullReply.hint", kind: "switch", scope: "device", page: "chat", group: "terminal", store: blob(DISPLAY, "expandClippedReply"), also: ["pane-display"] },
   { id: "chat.rawTerminal", label: "settings.display.rawTerminal.label", hint: "settings.display.rawTerminal.hint", kind: "switch", scope: "device", page: "chat", group: "terminal", store: blob(DISPLAY, "rawTerminal"), also: ["pane-display"] },
@@ -351,6 +352,7 @@ export const BLOB_FIELDS = {
     usageRow: true,
     floatingThings: true,
     // FORK fields (hooks/use-dash-prefs.ts).
+    transcriptFirst: true,
     lowPower: true,
     newTabLauncher: true,
     quotaOpen: true,

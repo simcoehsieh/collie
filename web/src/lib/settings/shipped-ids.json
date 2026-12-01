@@ -23,6 +23,7 @@
   "chat.shortForm",
   "chat.statusLine",
   "chat.toolCalls",
+  "chat.transcriptFirst",
   "chat.view",
   "chat.wholeReply",
   "chat.wrap",

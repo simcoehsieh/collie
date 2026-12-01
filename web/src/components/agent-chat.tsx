@@ -33,7 +33,7 @@ import { tabCreateKey, useSpaceActions } from "@/hooks/use-spaces";
 import { isQuestion, shownStatus } from "@/lib/triage";
 import { useNav } from "@/hooks/use-nav";
 import { useNewEntry } from "@/hooks/use-new-entry";
-import { useDashPrefs, openForCount } from "@/hooks/use-dash-prefs";
+import { useDashPrefs, updateDashPrefs, openForCount } from "@/hooks/use-dash-prefs";
 import { handoffTargets } from "@/lib/handoff";
 import { useAgentStart } from "@/hooks/use-agent-start";
 import { pinnedLauncher, useLaunchers } from "@/lib/launchers";
@@ -48,7 +48,8 @@ import { useChatReady } from "@/hooks/use-chat-ready";
 import { startStatusOf, usePaneStart } from "@/hooks/use-pane-start";
 import { useHandover, useHeldBody } from "@/hooks/use-handover";
 import { useLatestReply } from "@/hooks/use-latest-reply";
-import { PaneTranscript } from "@/components/pane-transcript";
+import { PaneTranscriptContent } from "@/components/pane-transcript";
+import { usePaneTranscript } from "@/hooks/use-pane-transcript";
 import { ViewToggle } from "@/components/view-toggle";
 import { useComposerOffscreenWatch } from "@/hooks/use-composer-offscreen";
 import { finishedTurnKey, useMirrorImages } from "@/hooks/use-mirror-images";
@@ -1825,8 +1826,13 @@ export function AgentChat({
   // experiment off — the default — `chatBody` is false and everything below is what it was.
   const transcriptOffered = historyAvailable && !isShell && !chatBody;
   const chosenView = paneViewFor(prefs, paneKey, transcriptOffered);
-  const transcriptMode =
-    transcriptOffered && chosenView === "transcript" && !dialogPresent && !findOpen;
+  // A saved pane choice comes first. With the device default on, keep drawing the terminal until
+  // this pane's own history read returns text. That same read feeds the transcript once it opens.
+  const autoTranscript = dash.prefs.transcriptFirst === true && !chatChosen && !Object.hasOwn(prefs.paneView ?? {}, paneKey);
+  const readTranscript = transcriptOffered && (chosenView === "transcript" || autoTranscript) &&
+    !dialogPresent && !findOpen && !screenForced && !agentView.showing;
+  const transcript = usePaneTranscript({ paneId, scope, enabled: readTranscript, mirrorText: readTranscript ? display : "" });
+  const transcriptMode = readTranscript && (chosenView === "transcript" || (!transcript.unavailable && transcript.entries.length > 0));
 
   // The newest reply, REPLACING the mirror rows that could only hold its end.
   //
@@ -1850,7 +1856,7 @@ export function AgentChat({
     // FORK: not while the transcript is on screen — the card exists to put back what the MIRROR
     // clipped, and in chat mode the whole thread is already there. Leaving it on would also mean two
     // journal readers on one pane, each re-parsing the same log on the same settle.
-    enabled: historyAvailable && prefs.expandClippedReply && !transcriptMode,
+    enabled: historyAvailable && prefs.expandClippedReply && !readTranscript,
     mirrorText: display,
   });
   const placement = useMemo(
@@ -3841,12 +3847,12 @@ export function AgentChat({
                   branch and not a second scroller, so the bottom-pinning, the re-pin observer and
                   every wrapper above are exactly the ones the mirror already had. */}
               {transcriptMode ? (
-                <PaneTranscript
+                <PaneTranscriptContent
                   paneId={paneId}
                   scope={scope}
                   agent={agent?.agent}
                   working={agent?.status === "working"}
-                  mirrorText={display}
+                  transcript={transcript}
                   lastSeenAt={agent?.lastSeenAt}
                   onShowTerminal={() => setPaneView(paneKey, "terminal")}
                   // FORK: a card under a turn opens the artifact route (lib/artifacts.ts).
@@ -4639,6 +4645,7 @@ export function AgentChat({
               agentView: agentView.on && agentView.label !== undefined ? { label: agentView.label, selected: agentView.showing, onPick: () => agentView.setAside(null) } : undefined,
               note: chatNote,
               terminalOffered: !gridless,
+              transcriptFirst: { on: dash.prefs.transcriptFirst === true, change: (on) => updateDashPrefs({ transcriptFirst: on }) },
               showToolCalls: dash.prefs.showToolCalls,
               setShowToolCalls: dash.setShowToolCalls,
               showCompactions: dash.prefs.showCompactions,

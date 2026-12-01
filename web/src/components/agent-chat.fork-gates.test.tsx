@@ -4,9 +4,12 @@ import type { ComponentProps } from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
+import { http, HttpResponse } from "msw";
 
-import { fixtureAgents, fixtureTabs, paneTextWithDraft } from "@/test/handlers";
+import { __resetDashPrefs } from "@/hooks/use-dash-prefs";
+import { fixtureAgents, fixtureTabs, fixtureTranscript, paneTextWithDraft } from "@/test/handlers";
 import { withHeaderHost } from "@/test/header-host";
+import { server } from "@/test/setup";
 import { AgentChat } from "./agent-chat";
 
 // FORK — THE 1.25 MERGE'S GATES, AS THE PANE VIEW DRAWS THEM (2026-11-02).
@@ -64,6 +67,41 @@ function renderChat(overrides: Partial<ComponentProps<typeof AgentChat>> = {}) {
 }
 
 const handle = () => document.querySelector('[data-slot="pane-nav-handle"]');
+
+it("remembers the device's transcript default while missing journals and saved Terminal panes keep the mirror", async () => {
+  localStorage.setItem("collie:dash-prefs:v1", JSON.stringify({ paneView: "terminal" }));
+  __resetDashPrefs();
+  const agent = { ...fixtureAgents[0]!, hasSession: true };
+  const open = () => renderChat({ agent, agents: [agent] });
+  let readable = false;
+  const requested = vi.fn();
+  server.use(http.get(/\/api\/pane\/[^/]+\/history/, ({ request }) => {
+    requested(new URL(request.url).searchParams.get("limit"));
+    return HttpResponse.json(readable
+      ? { paneId: agent.paneId, available: true, entries: fixtureTranscript, hasMore: false, total: fixtureTranscript.length, fileTruncated: false }
+      : { paneId: agent.paneId, available: false, reason: "no-log" });
+  }));
+  const user = userEvent.setup();
+  const first = open();
+  await user.click(screen.getByRole("button", { name: "Pane actions" }));
+  await user.click(screen.getByRole("button", { name: "Display settings" }));
+  const toggle = screen.getByRole("switch", { name: "Open new agent panes in Transcript" });
+  expect(toggle).not.toBeChecked();
+  await user.click(toggle);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(requested).toHaveBeenCalledWith("60"));
+  expect(screen.getByRole("radio", { name: "Terminal" })).toBeChecked();
+  first.unmount();
+  __resetDashPrefs();
+  readable = true;
+  const next = open();
+  await waitFor(() => expect(screen.getByRole("radio", { name: "Transcript" })).toBeChecked());
+  await user.click(screen.getByRole("radio", { name: "Terminal" }));
+  next.unmount();
+  open();
+  expect(screen.getByRole("radio", { name: "Terminal" })).toBeChecked();
+  expect(screen.queryByRole("button", { name: /show the terminal/i })).toBeNull();
+});
 
 describe("AgentChat — FORK_PANE_NAV_ON", () => {
   beforeEach(() => {

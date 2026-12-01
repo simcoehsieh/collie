@@ -495,6 +495,8 @@ export const en = {
     "On, tapping the mirror anywhere opens the keyboard. Off, the mirror behaves like a document. Taps land on the text and only the composer opens the keyboard.",
   "settings.display.fullReply.hint":
     "An agent's terminal keeps no scrollback, so a long answer loses its start. On, that reply is shown in full from the agent's own log, in place of the rows it covers.",
+  "settings.display.transcriptFirst": "Open new agent panes in Transcript",
+  "settings.display.transcriptFirstHint": "Applies in Terminal view when a pane has a conversation and no saved view.",
   "settings.display.rawTerminal.label": "Raw terminal",
   "settings.display.rawTerminal.hint":
     "Shows the plain mirror. No tappable prompt buttons, no chrome or status strips. Use it when a dialog renders wrong and you want to drive it by hand from Keys.",

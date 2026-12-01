@@ -431,6 +431,8 @@ export const zh: Dictionary = {
     "开启后点击镜像任意位置均弹出键盘。关闭后镜像以文档模式交互，仅点击输入框时调出键盘。",
   "settings.display.fullReply.hint":
     "智能体终端不保留回滚缓冲，长回复的开头会丢失。开启后将从智能体自身日志中取出完整回复，替换它所覆盖的那几行。",
+  "settings.display.transcriptFirst": "新代理窗格默认打开对话",
+  "settings.display.transcriptFirstHint": "在终端视图中，窗格有对话记录且未选择过视图时生效。",
   "settings.display.rawTerminal.label": "原始终端",
   "settings.display.rawTerminal.hint":
     "仅显示纯终端镜像，隐藏提示按钮与状态栏。适用于对话框渲染异常时通过按键手动操作。",

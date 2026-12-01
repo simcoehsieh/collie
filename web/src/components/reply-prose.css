@@ -1,0 +1,28 @@
+/* Assistant replies share a reading rhythm in Chat, Transcript and History. */
+.reply-prose > p,
+.reply-prose > :is(ul, ol) {
+  line-height: 1.65;
+}
+
+.reply-prose [role="heading"] {
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+
+.reply-prose > [role="heading"]:not(:first-child) {
+  margin-block-start: 1.15em;
+}
+
+.reply-prose [role="heading"][aria-level="1"] {
+  font-size: 1.4em;
+}
+
+.reply-prose [role="heading"][aria-level="2"] {
+  font-size: 1.2em;
+}
+
+.reply-prose > :is(ul, ol) > li::marker {
+  color: var(--primary);
+}

@@ -441,14 +441,19 @@ function readRefDef(line: string): [string, string] | null {
 /** First pass: definitions outside code and math. The first definition of a label wins. */
 function collectRefDefs(lines: readonly string[], math: boolean): RefDefs {
   const defs = new Map<string, string>();
-  let fenced = false;
+  let fenceMarker = "";
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    if (FENCE.test(line)) {
-      fenced = !fenced;
+    if (fenceMarker) {
+      if (closesFence(line, fenceMarker)) fenceMarker = "";
       continue;
     }
-    if (fenced || defs.size >= MAX_REF_DEFS) continue;
+    const opening = FENCE.exec(line);
+    if (opening) {
+      fenceMarker = opening[1]!;
+      continue;
+    }
+    if (defs.size >= MAX_REF_DEFS) continue;
     const display = math ? readDisplayMath(lines, i) : null;
     if (display !== null) {
       i = display.end - 1;
@@ -461,7 +466,11 @@ function collectRefDefs(lines: readonly string[], math: boolean): RefDefs {
 }
 
 const HEADING = /^(#{1,6})\s+(.*)$/;
-const FENCE = /^\s*(?:```|~~~)\s*(\S*)/;
+const FENCE = /^\s*(`{3,}|~{3,})[ \t]*(\S*)/;
+const FENCE_END = /^\s*(`{3,}|~{3,})[ \t]*$/;
+function closesFence(line: string, marker: string): boolean {
+  return FENCE_END.exec(line)?.[1]?.startsWith(marker) === true;
+}
 const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const UL_ITEM = /^\s*[-*+]\s+(.*)$/;
 const OL_ITEM = /^\s*\d+[.)]\s+(.*)$/;
@@ -593,10 +602,10 @@ function parseBlocks(lines: readonly string[], doc: DocContext, depth: number): 
     // Fenced code first: its body is literal, so nothing inside is parsed as Markdown.
     const fence = FENCE.exec(line);
     if (fence) {
-      const lang = fence[1] ?? "";
+      const lang = fence[2] ?? "";
       const body: string[] = [];
       i++;
-      while (i < lines.length && !FENCE.test(lines[i]!)) body.push(lines[i++]!);
+      while (i < lines.length && !closesFence(lines[i]!, fence[1]!)) body.push(lines[i++]!);
       i++; // consume the closing fence (or run off the end on an unterminated block)
       blocks.push({ kind: "code", lang, text: body.join("\n") });
       continue;

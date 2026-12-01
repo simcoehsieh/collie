@@ -387,6 +387,8 @@ export const fr: PartialDictionary = {
   "settings.display.tapToType.label": "Toucher pour écrire",
   "settings.display.tapToType.hint": "Activé, toucher n'importe où sur le miroir ouvre le clavier. Désactivé, le miroir se comporte comme un document : toucher sélectionne le texte et seule la zone de saisie ouvre le clavier.",
   "settings.display.fullReply.hint": "Le terminal d'un agent ne conserve pas d'historique de défilement, une réponse longue perd donc son début. Activé, cette réponse s'affiche en entier depuis le journal de l'agent, à la place des lignes qu'elle occupe.",
+  "settings.display.transcriptFirst": "Ouvrir les nouveaux volets d’agent en vue transcription",
+  "settings.display.transcriptFirstHint": "En vue Terminal, ce réglage concerne les volets avec une conversation et sans vue enregistrée.",
   "settings.display.rawTerminal.label": "Terminal brut",
   "settings.display.rawTerminal.hint": "Affiche le miroir simple : aucun bouton d'invite tactile, ni habillage ni bande d'état. Utilisez-le quand une boîte de dialogue s'affiche mal et que vous souhaitez la contrôler manuellement depuis Touches.",
   "settings.display.textSize.label": "Taille du texte",

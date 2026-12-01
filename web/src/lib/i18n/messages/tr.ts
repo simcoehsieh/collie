@@ -385,6 +385,8 @@ export const tr: PartialDictionary = {
   "settings.display.tapToType.label": "Yazmak için dokunun",
   "settings.display.tapToType.hint": "Açıkken, yansımada herhangi bir yere dokunmak klavyeyi açar. Kapalıyken, yansıma bir belge gibi davranır: dokunuşlar metne denk gelir ve yalnızca düzenleyici klavyeyi açar.",
   "settings.display.fullReply.hint": "Bir ajan terminali kaydırma geçmişi tutmaz, bu nedenle uzun bir yanıtın başı kaybolur. Açıkken, bu yanıt kapladığı satırların yerine ajanın kendi günlüğünden tam olarak gösterilir.",
+  "settings.display.transcriptFirst": "Yeni ajan bölmelerini konuşma dökümünde aç",
+  "settings.display.transcriptFirstHint": "Terminal görünümünde, konuşması olan ve kayıtlı görünümü olmayan bölmeler için geçerlidir.",
   "settings.display.rawTerminal.label": "Ham terminal",
   "settings.display.rawTerminal.hint": "Düz yansımayı gösterir: dokunulabilir komut istemi butonları, çerçeve veya durum şeritleri yoktur. Bir iletişim kutusu yanlış işlendiğinde ve Keys üzerinden elle yönetmek istediğinizde kullanın.",
   "settings.display.textSize.label": "Metin boyutu",

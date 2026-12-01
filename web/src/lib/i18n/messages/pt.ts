@@ -385,6 +385,8 @@ export const pt: PartialDictionary = {
   "settings.display.tapToType.label": "Tocar para digitar",
   "settings.display.tapToType.hint": "Ativado, tocar em qualquer lugar do espelho abre o teclado. Desativado, o espelho funciona como um documento: os toques selecionam o texto e só o editor abre o teclado.",
   "settings.display.fullReply.hint": "O terminal de um agente não guarda histórico de rolagem, então uma resposta longa perde o início. Ativado, essa resposta aparece completa a partir do log do próprio agente, no lugar das linhas que ocupa.",
+  "settings.display.transcriptFirst": "Abrir novos painéis de agentes na transcrição",
+  "settings.display.transcriptFirstHint": "Na vista de terminal, aplica-se aos painéis com uma conversa e sem uma vista guardada.",
   "settings.display.rawTerminal.label": "Terminal puro",
   "settings.display.rawTerminal.hint": "Mostra o espelho simples: sem botões de prompt clicáveis, sem moldura ou barras de status. Use quando uma caixa de diálogo renderizar errado e você quiser controlá-la manualmente por Teclas.",
   "settings.display.textSize.label": "Tamanho do texto",

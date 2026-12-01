@@ -33,6 +33,7 @@ import {
   KeysPadControl,
   PaneViewSettingControl,
   RawTerminalControl,
+  TranscriptFirstControl,
   ShortFormControl,
   TapToTypeControl,
   WholeReplyControl,
@@ -214,6 +215,9 @@ export function SettingsChatRoute() {
         </SettingSlot>
       </Group>
       <Group page="chat" id="terminal">
+        <SettingSlot ids={["chat.transcriptFirst"]}>
+          <TranscriptFirstControl />
+        </SettingSlot>
         <SettingSlot ids={["chat.wrap"]}>
           <WrapControl />
         </SettingSlot>

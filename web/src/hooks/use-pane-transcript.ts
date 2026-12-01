@@ -79,10 +79,10 @@ export function usePaneTranscript({
   // The newest page, and everything walked back beyond it. Kept apart because only the first is
   // re-read: a refresh replaces `base` and leaves the pages the reader already scrolled to alone.
   const [base, setBase] = useState<{ entries: TranscriptEntry[]; hasMore: boolean } | null>(null);
-  const [older, setOlder] = useState<TranscriptEntry[]>([]);
+  const [older, setOlder] = useState<TranscriptEntry[]>(EMPTY);
   const [olderHasMore, setOlderHasMore] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [answeredAddress, setAnsweredAddress] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [settled, setSettled] = useState(mirrorText);
 
@@ -99,9 +99,9 @@ export function usePaneTranscript({
   }, [address, enabled]);
   useEffect(() => {
     setBase(null);
-    setOlder([]);
+    setOlder(EMPTY);
     setOlderHasMore(true);
-    setReady(false);
+    setAnsweredAddress(null);
     setUnavailable(false);
   }, [address]);
 
@@ -127,7 +127,7 @@ export function usePaneTranscript({
         } else {
           setUnavailable(true);
         }
-        setReady(true);
+        setAnsweredAddress(address);
       } catch {
         // A cancelled or failed read leaves whatever we already hold on screen.
       }
@@ -138,7 +138,7 @@ export function usePaneTranscript({
     };
     // `scope` is safe in a dependency array: scopes read off a URL are interned to one frozen
     // instance per (host, session), so its identity is as stable as the string it replaced.
-  }, [paneId, scope, enabled, settled]);
+  }, [paneId, scope, address, enabled, settled]);
 
   // One transcript out of the two halves. A refresh of `base` can re-deliver turns a "load older"
   // page already holds (the window moved), so the older half is filtered against the newer one —
@@ -185,5 +185,8 @@ export function usePaneTranscript({
   latest.current = loadOlder;
   const stableLoadOlder = useCallback(() => latest.current(), []);
 
-  return { entries, hasMore, loading, loadOlder: stableLoadOlder, ready, unavailable };
+  // The wide view can reuse one component for another address. Hide the old answer in that very
+  // render; the reset effect and the new request have not run yet.
+  const ready = answeredAddress === address;
+  return { entries: ready ? entries : EMPTY, hasMore: ready && hasMore, loading: ready && loading, loadOlder: stableLoadOlder, ready, unavailable: ready && unavailable };
 }

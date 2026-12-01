@@ -454,6 +454,8 @@ export const es: Dictionary = {
     "Si esta activo, pulsar en cualquier parte abre el teclado. Si no, funciona como documento de texto y solo el editor abre el teclado.",
   "settings.display.fullReply.hint":
     "La terminal de un agente no guarda historial, así que una respuesta larga pierde su inicio. Si esta activo, se muestra completa desde el registro del agente, en lugar de las lineas que cubre.",
+  "settings.display.transcriptFirst": "Abrir los paneles de agente nuevos en Transcripción",
+  "settings.display.transcriptFirstHint": "Se aplica en la vista Terminal a paneles con una conversación y sin una vista guardada.",
   "settings.display.rawTerminal.label": "Terminal sin formato",
   "settings.display.rawTerminal.hint":
     "Muestra la sesion directa sin botones de interfaz ni barras. Util si un dialogo falla y requiere control manual mediante Teclas.",
