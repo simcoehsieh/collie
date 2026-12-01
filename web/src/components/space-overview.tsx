@@ -104,7 +104,7 @@ export function SpaceOverview({
     : nestWorktrees(visible);
 
   return (
-    <section className="flex flex-col gap-2 px-4 py-4">
+    <section data-slot="space-overview" className="flex flex-col gap-2 px-4 py-4">
       <SectionHeader
         label={t("space.overview.title")}
         // While filtering, the count reports what you can SEE — a header reading (45) above four

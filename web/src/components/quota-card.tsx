@@ -56,7 +56,7 @@ export function formatCountdown(seconds: number): string {
 function Bar({ label, window, now, compact }: { label: string; window: QuotaWindow | null; now: number; compact?: boolean }) {
   if (window === null) {
     return (
-      <div className="flex min-w-0 flex-col gap-1">
+      <div data-slot="quota-window" className="flex min-w-0 flex-col gap-1">
         <div className="flex items-baseline justify-between text-[11px] text-muted-foreground">
           <span className="truncate">{label}</span>
           <span aria-hidden>—</span>
@@ -68,7 +68,7 @@ function Bar({ label, window, now, compact }: { label: string; window: QuotaWind
   const seconds = secondsUntil(window.resetAt, now) ?? window.resetAfterSeconds;
   const tone = usageTone(window.usedPercent);
   return (
-    <div className="flex min-w-0 flex-col gap-1">
+    <div data-slot="quota-window" className="flex min-w-0 flex-col gap-1">
       <div className="flex items-baseline justify-between gap-2 text-[11px]">
         <span className="truncate text-muted-foreground">{label}</span>
         <span className={cn("shrink-0 tabular-nums font-medium", tone === "high" && "text-status-blocked")}>

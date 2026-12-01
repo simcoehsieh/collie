@@ -1,12 +1,16 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CrewProvider } from "@/components/crew-provider";
+import { updateDashPrefs } from "@/hooks/use-dash-prefs";
 import { ROOT_ROUTE_ID, type HomeData } from "@/lib/loaders";
+import { __resetOperatorCommands } from "@/lib/operator-config";
 import { __resetWideLayoutStore, setWideLayoutMode } from "@/lib/wide-layout-store";
 import { fixtureAgents, fixtureShellPanes, fixtureTabs, fixtureWorkspaces } from "@/test/handlers";
 import { withHeaderHost } from "@/test/header-host";
+import { server } from "@/test/setup";
 import { t } from "@/lib/i18n";
 import { __resetPairing, markNotPaired } from "@/lib/pairing";
 import { HomeRoute } from "./home";
@@ -69,8 +73,10 @@ function renderHome(data: HomeData) {
   render(<RouterProvider router={router} />);
 }
 
-const wideList = () => document.querySelector('[data-slot="wide-dashboard"]');
+const wideList = () => document.querySelector<HTMLElement>('[data-slot="wide-dashboard"]');
 const band = () => document.querySelector<HTMLElement>('[data-slot="wide-waiting"]');
+const workbench = () => document.querySelector<HTMLElement>('[data-slot="dashboard-workbench"]');
+const rail = () => document.querySelector<HTMLElement>('[data-slot="dashboard-rail"]');
 
 beforeEach(() => __resetWideLayoutStore());
 afterEach(() => {
@@ -81,6 +87,51 @@ afterEach(() => {
 });
 
 describe("which dashboard the home route mounts", () => {
+  it("puts the herd and its saved section controls in separate columns at the expanded breakpoint", async () => {
+    windowOf(900, 600);
+    __resetOperatorCommands();
+    server.use(
+      http.get("/api/config", () => HttpResponse.json({ push: false, vapidPublicKey: "", quota: true })),
+      http.get("/api/quota", () => HttpResponse.json({ ok: true, fetchedAt: "2026-12-02T00:00:00Z", agents: [] })),
+    );
+    updateDashPrefs({ spacesOpen: false, quotaOpen: false });
+    try {
+      renderHome(homeData());
+      await screen.findByRole("heading", { name: t("home.tabs.dashboard") });
+      const primary = document.querySelector<HTMLElement>('[data-slot="dashboard-primary"]');
+      expect(workbench()).toContainElement(primary);
+      expect(primary).toContainElement(wideList());
+      const usage = await screen.findByRole("button", { name: t("quota.title") });
+      const spaces = screen.getByRole("button", { name: /^Spaces/u });
+      expect(workbench()).toContainElement(rail());
+      expect(rail()).toContainElement(spaces);
+      expect(rail()).toContainElement(usage);
+      expect(spaces).toHaveAttribute("aria-expanded", "false");
+      expect(usage).toHaveAttribute("aria-expanded", "false");
+    } finally {
+      cleanup();
+      __resetOperatorCommands();
+    }
+  });
+
+  it("uses the available width for a filtered herd when no program is waiting", async () => {
+    windowOf(1280, 800);
+    updateDashPrefs({ needsYouOnly: true });
+    renderHome(homeData());
+    await waitFor(() => expect(wideList()).not.toBeNull());
+    expect(rail()).toBeNull();
+    expect(spacesSection()).toBeNull();
+  });
+
+  it("keeps Files outside the Dashboard columns on an expanded screen", async () => {
+    windowOf(1440, 900);
+    updateDashPrefs({ dashView: "changes" });
+    renderHome(homeData());
+    await screen.findByRole("tab", { name: t("files.title"), selected: true });
+    expect(workbench()).toBeNull();
+    expect(rail()).toBeNull();
+  });
+
   it("mounts the grid in the expanded class", async () => {
     windowOf(1280, 800);
     renderHome(homeData());
@@ -91,11 +142,12 @@ describe("which dashboard the home route mounts", () => {
   });
 
   it("mounts the phone's list on a phone and in the medium class, in the phone's 640px column", async () => {
-    for (const [w, h] of [[390, 844], [700, 900]] as const) {
+    for (const [w, h] of [[390, 844], [899, 900]] as const) {
       windowOf(w, h);
       renderHome(homeData());
       await screen.findByRole("heading", { name: "webapp" });
       expect(wideList()).toBeNull();
+      expect(workbench()).toBeNull();
       expect(band()).toBeNull();
       expect(document.querySelector('[data-slot="wide-rows"]')).toBeNull();
       expect(document.querySelector(".mx-auto.max-w-screen-sm.flex-1")).not.toBeNull();
@@ -109,6 +161,7 @@ describe("which dashboard the home route mounts", () => {
     renderHome(homeData());
     await screen.findByRole("heading", { name: "webapp" });
     expect(wideList()).toBeNull();
+    expect(workbench()).toBeNull();
     expect(document.querySelector(".mx-auto.max-w-screen-sm.flex-1")).not.toBeNull();
   });
 
@@ -117,6 +170,7 @@ describe("which dashboard the home route mounts", () => {
     renderHome(homeData());
     await screen.findByRole("heading", { name: "webapp" });
     expect(wideList()).toBeNull();
+    expect(workbench()).toBeNull();
   });
 });
 
@@ -203,6 +257,8 @@ describe("the large-screen dashboard's empty states", () => {
     await screen.findByText(t("settings.devices.pair.title"));
     expect(screen.getByText("collie pair")).toBeInTheDocument();
     expect(centredMain()).not.toBeNull();
+    expect(workbench()).toBeNull();
+    expect(rail()).toBeNull();
     expect(screen.queryByText(t("space.readOnly.notPaired"))).toBeNull();
     expect(spacesSection()).toBeNull();
     expect(footBar()).toBeNull();

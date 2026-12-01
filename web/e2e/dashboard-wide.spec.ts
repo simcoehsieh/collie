@@ -6,10 +6,8 @@ import type { SnapshotResponse } from "@/lib/types";
 import { installApiStub } from "./fixtures/api";
 import { wideSnapshot } from "./fixtures/wide-herd";
 
-// THE DASHBOARD ON A LARGE SCREEN (ADR 0158): a band of the sessions that need you over a grid of Space
-// columns 384px wide, in the expanded width class, with Large-screen layout not Off. A real engine has to
-// check what jsdom cannot: the column count the measured scroller gives, no sideways overflow, the last row
-// scrolling clear of the New button and the tab bar, and a Space keeping its column while another changes.
+// Exercise the desktop waiting band, workspace tracks, command row and scroller against the actual
+// CSS. The available live-list width determines the track count when the rail is visible.
 
 test.use({ serviceWorkers: "block" });
 
@@ -49,32 +47,32 @@ async function box(l: Locator) {
   return b!;
 }
 
-test("at 1280 x 800 the Spaces stand in three columns, each 384px wide", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await serve(page, wideSnapshot({ spaces: 12, ...WAITING }));
-  await page.goto("/");
-  await expect(spaces(page)).toHaveCount(12);
-  expect(await tracks(page)).toBe(3);
-  const first = await box(spaces(page).nth(0));
-  const second = await box(spaces(page).nth(1));
-  const third = await box(spaces(page).nth(2));
-  const fourth = await box(spaces(page).nth(3));
-  expect(first.width).toBe(384);
-  expect(second.x - (first.x + first.width)).toBe(24);
-  // The first three Spaces share one top edge and the fourth starts the next row, under the first.
-  expect(second.y).toBe(first.y);
-  expect(third.y).toBe(first.y);
-  expect(fourth.x).toBe(first.x);
-  expect(fourth.y).toBeGreaterThan(first.y);
-});
-
-test("at 1920 x 1080 the Spaces stand in four columns", async ({ page }) => {
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  await serve(page, wideSnapshot({ spaces: 12, ...WAITING }));
-  await page.goto("/");
-  await expect(spaces(page)).toHaveCount(12);
-  expect(await tracks(page)).toBe(4);
-});
+for (const [width, height, expectedTracks] of [[1280, 800, 1], [1920, 1080, 2]] as const) {
+  test(`at ${width} x ${height} a long workspace list has ${expectedTracks} tracks alongside its rail`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await serve(page, wideSnapshot({ spaces: 12, ...WAITING }));
+    await page.goto("/");
+    await expect(spaces(page)).toHaveCount(12);
+    expect(await tracks(page)).toBe(expectedTracks);
+    const primary = await box(page.locator('[data-slot="dashboard-primary"]'));
+    const rail = await box(page.locator('[data-slot="dashboard-rail"]'));
+    const first = await box(spaces(page).first());
+    const next = await box(spaces(page).nth(expectedTracks));
+    expect(primary.width).toBeGreaterThan(rail.width);
+    expect(primary.x + primary.width).toBeLessThan(rail.x);
+    expect(first.x).toBe(primary.x);
+    expect(next.x).toBe(first.x);
+    expect(next.y).toBeGreaterThan(first.y + first.height);
+    if (expectedTracks === 1) {
+      expect(Math.abs(first.width - primary.width)).toBeLessThanOrEqual(1);
+    } else {
+      const second = await box(spaces(page).nth(1));
+      expect(second.y).toBe(first.y);
+      expect(second.width).toBeCloseTo(first.width, 0);
+      expect(second.x).toBeGreaterThan(first.x + first.width);
+    }
+  });
+}
 
 test("at 390 x 844 the dashboard is the phone's list, as before", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -124,8 +122,8 @@ for (const [width, height] of [
     const grid = await box(page.locator('[data-slot="wide-rows"]').first());
     const filter = await box(page.getByRole("button", { name: new RegExp(en["home.workspaceFilter.all"], "u") }));
     expect(filter.x).toBeGreaterThanOrEqual(grid.x);
-    const switchBox = await box(page.getByRole("button", { name: en["home.needsYouOnly"] }));
-    expect(switchBox.x + switchBox.width).toBeLessThanOrEqual(grid.x + grid.width + 8);
+    const search = await box(page.getByRole("button", { name: en["sessionFilter.toggle"], exact: true }));
+    expect(search.x + search.width).toBeLessThanOrEqual(grid.x + grid.width + 1);
   });
 }
 
@@ -145,7 +143,7 @@ test("the band shows each session that needs you, and each stays in its own Spac
   await expect(page.locator('[data-space$="w2"]').getByRole("button", { name: /work in space-02/u }).first()).toBeVisible();
   // The band's card stands on the grid's column edge.
   const card = await box(band(page).getByRole("button").first());
-  expect(Math.round(card.x)).toBe(Math.round((await box(spaces(page).first())).x));
+  expect(Math.abs(card.x - (await box(spaces(page).first())).x)).toBeLessThanOrEqual(1);
   // The band sits above the grid.
   expect((await box(band(page))).y).toBeLessThan((await box(spaces(page).first())).y);
 });
@@ -188,7 +186,7 @@ test("a cold open draws the band in the first frame, with no entrance", async ({
   expect(Math.round(settled.y)).toBe(Math.round(first.gridTop));
 });
 
-test("the last Space row scrolls clear of the window's foot, and New stands at the end of the command row", async ({ page }) => {
+test("the last Space scrolls clear of the window foot and the filter stays in reach", async ({ page }) => {
   // Since the addendum of 2026-11-21 nothing floats over the grid: no tab bar at the foot, no floating button.
   await page.setViewportSize({ width: 1280, height: 800 });
   await serve(page, wideSnapshot({ spaces: 12, ...WAITING }));
@@ -202,13 +200,13 @@ test("the last Space row scrolls clear of the window's foot, and New stands at t
   const view = await box(scroller(page));
   const last = await box(spaces(page).nth(11));
   expect(last.y + last.height).toBeLessThanOrEqual(view.y + view.height);
-  // New is the command row's last control, and its right edge is the grid's.
+  // The dashboard command row stays at the top of the live list while its last workspace is read.
   const row = page.locator('[data-slot="wide-command-row"]');
-  const add = row.getByRole("button", { name: en["home.new.label"] });
-  await expect(add).toBeVisible();
-  const n = await box(add);
-  const grid = await box(page.locator('[data-slot="wide-rows"]').first());
-  expect(Math.abs(n.x + n.width - (grid.x + grid.width))).toBeLessThanOrEqual(1);
+  const filter = row.getByRole("button", { name: en["sessionFilter.toggle"], exact: true });
+  await expect(filter).toBeInViewport();
+  const f = await box(filter);
+  expect(f.y).toBeGreaterThanOrEqual(view.y);
+  expect(f.y + f.height).toBeLessThan(view.y + view.height);
 });
 
 test("a Space keeps its column when a session in another Space changes state", async ({ page }) => {

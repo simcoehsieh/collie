@@ -518,6 +518,10 @@ runs" fails identically on an unmodified tree.
 The web suite (`cd web && bun run vitest run`) touches nothing and is safe to run at any time.
 
 
+## Desktop home (2026-12-02)
+
+On the expanded Dashboard, `routes/home.tsx` places the session list beside the workspace navigator and usage meters. The route keeps the same controls and per-device preferences at every width. The desktop groups and rows in `components/wide-dashboard.tsx` follow the width of the session list. The empty home, Files, Crew and the phone use their own layouts. The browser fixture in `e2e/dashboard-workbench.spec.ts` exercises the fork's production dashboard.
+
 ## Codex transcripts on Herdr Core (2026-12-02)
 
 For Codex 0.172 on this machine, the last configured item on both native TUI surfaces identifies the current conversation. The desktop title includes a shortened UUID. The status line includes the full UUID. Add the following fields under the existing `[tui]` section of the host's Codex configuration to retain its standard title and status items.

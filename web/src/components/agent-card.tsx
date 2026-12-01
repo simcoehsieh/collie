@@ -67,6 +67,8 @@ interface AgentCardProps {
    * three.
    */
   scope?: "herd" | "tab" | "place";
+  /** This pane appears under its workspace and machine on the desktop dashboard. */
+  desktopGroup?: boolean;
   /**
    * How to show status. "badge" (default) spells it out. "dot" is for a list already GROUPED by
    * status — the section heading says "Working", so eighteen rows repeating it in a pill buys
@@ -235,6 +237,7 @@ function AgentCardImpl({
   onHold,
   id,
   scope = "herd",
+  desktopGroup = false,
   statusStyle = "badge",
   density = "card",
   unseen = false,
@@ -263,7 +266,8 @@ function AgentCardImpl({
   );
   const isShell = agent.kind === "shell";
   // A pane that stopped on an error loses the tint once seen, as its dot does (shownStatus).
-  const blocked = shownStatus(agent) === "blocked";
+  const status = shownStatus(agent);
+  const blocked = status === "blocked";
   const inTab = scope === "tab";
   // ── THE WORKSPACE-GROUPED ROW CARRIES ITS TAB, AT ONE HEIGHT ─────────────────
   // Under a WORKSPACE heading (lib/pane-groups.ts) line 2 has one fact left worth saying: the tab.
@@ -412,6 +416,16 @@ function AgentCardImpl({
   // lines its dots up in one column at the left edge, which is how the list is actually scanned.
   const cornerDot = statusStyle === "dot" && !isShell;
 
+  const statusText = stale ? statusLabelPast(status) : statusLabel(status);
+  const statusDot = cornerDot && (
+    <StatusDot
+      status={status}
+      surface={flat ? "bg-background" : "bg-card"}
+      glide="dot"
+      className="-mx-px"
+    />
+  );
+
   const Shell = flat ? "div" : Card;
   // FORK: the yes/no dialog waiting in a blocked pane, when there is one to answer from here.
   const { peek, answered, answer } = usePromptPeek(agent);
@@ -550,17 +564,7 @@ function AgentCardImpl({
               phone feedback), and folding the address onto the name line answers it without losing
               the "a slot with nothing to say still holds its place" guarantee the column had. */}
           <div data-slot="agent-row-title" className="flex min-w-0 items-center gap-2">
-            {cornerDot && (
-              <StatusDot
-                status={shownStatus(agent)}
-                // A hollow resting ring must be filled with the colour it actually sits on — a card
-                // is `--card`, a flat row is the page.
-                surface={flat ? "bg-background" : "bg-card"}
-                glide="dot"
-                // The shape is drawn in a 12px box; the row keeps the 10px slot the dot had.
-                className="-mx-px"
-              />
-            )}
+            {!desktopGroup && statusDot}
             {/* An avatar is a FRAME around someone else's artwork, not a shape that means
                 something, so this tile, the shell tile beside it and the same tile in
                 `agent-chat.tsx` are all framed at the house radius — a circle would crop the
@@ -598,8 +602,15 @@ function AgentCardImpl({
               cache={agent.cache}
               session={agent.session}
               plainHost
+              hostInHeading={desktopGroup}
               className="ml-auto self-baseline"
             />
+            {desktopGroup && cornerDot && (
+              <span data-slot="grouped-row-state" className="order-first flex shrink-0 items-center self-start">
+                {statusDot}
+                <span className="sr-only @min-[36rem]/dashboard-space:not-sr-only">{statusText}</span>
+              </span>
+            )}
           </div>
 
           {/* Only rendered when there's something to say — a pane with neither a tab nor a name of
@@ -622,6 +633,7 @@ function AgentCardImpl({
           {via === null && !subtitleInSlot && !skipBlankSlot && (inPlace || hasRest || head !== null) && (
             <div
               data-slot="agent-row-detail"
+              data-live-title={nameIsTab && liveTitle !== null && detailTail === liveTitle ? "" : undefined}
               className={cn(
                 "flex min-w-0 items-baseline gap-1 text-xs text-muted-foreground",
                 // 16px whatever is in it, which is the slot half of the stated height above —
@@ -704,9 +716,9 @@ function AgentCardImpl({
           <ShellBadge />
         ) : cornerDot ? (
           /* The mark lives on line 1 and is aria-hidden; give SR users the word. */
-          <span className="sr-only">{stale ? statusLabelPast(shownStatus(agent)) : statusLabel(shownStatus(agent))}</span>
+          !desktopGroup && <span className="sr-only">{statusText}</span>
         ) : (
-          <StatusBadge status={shownStatus(agent)} past={stale} />
+          <StatusBadge status={status} past={stale} />
         )}
         {/* How far a working durable conversation is (WIRE.md 7.12). FORK: inside the row's own
             button, which is the `relative` box here (the fork nests Shell > button). */}

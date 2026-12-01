@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { AgentView } from "@/lib/types";
 import { AgentList } from "./agent-list";
+import { CrewProvider } from "./crew-provider";
+import { fixtureServers, fixtureCrewSessions } from "@/test/handlers";
 
 // THE LIST'S LARGE-SCREEN FORM (ADR 0158): the same filters and rows as the phone's, as a band over a grid.
 
@@ -43,7 +45,7 @@ describe("AgentList with a grid", () => {
   it("draws every Space in a grid of the given columns and the control block as one row", () => {
     draw({ wide: { columns: 3 } });
     const grid = document.querySelector<HTMLElement>('[data-slot="wide-rows"]')!;
-    expect(grid.style.gridTemplateColumns).toBe("repeat(3, 384px)");
+    expect(grid.style.gridTemplateColumns).toBe("repeat(3, minmax(0, 1fr))");
     expect(grid.querySelectorAll("[data-space]")).toHaveLength(3);
     // The summary line and the workspace filter share one row.
     const row = screen.getByRole("button", { name: /^Space / }).closest<HTMLElement>(".min-h-11")!;
@@ -61,6 +63,39 @@ describe("AgentList with a grid", () => {
     const space3 = document.querySelector<HTMLElement>('[data-space$="w3"]')!;
     expect(within(space3).getAllByRole("button")).toHaveLength(2);
     expect(within(document.querySelector<HTMLElement>('[data-space$="w2"]')!).getByRole("button", { name: /job 2\.1/u })).toBeInTheDocument();
+  });
+
+  it("names the machine once above grouped spaces and keeps the session and ungrouped card address", () => {
+    const pane: AgentView = { ...seat(1, 1, "blocked"), host: "lodge", session: "review" };
+    render(
+      <MemoryRouter>
+        <CrewProvider servers={fixtureServers} sessions={fixtureCrewSessions}>
+          <AgentList agents={[pane]} wide={{ columns: 1 }} bridge="connected" onOpen={() => {}} />
+        </CrewProvider>
+      </MemoryRouter>,
+    );
+    const grouped = document.querySelector<HTMLElement>("[data-space]")!;
+    expect(within(document.querySelector<HTMLElement>('[data-slot="wide-machine"]')!).getByText("lodge")).toBeVisible();
+    expect(within(grouped).queryByText("lodge")).toBeNull();
+    expect(within(grouped).getByText("review")).toBeVisible();
+    expect(within(band()!).getByText("lodge")).toBeVisible();
+  });
+
+  it("uses one status mark and the saved reading for a grouped agent; bare shells keep their own label", () => {
+    const active = seat(1, 1, "working");
+    const shell: AgentView = { ...seat(1, 2, "unknown"), kind: "shell", agent: "shell" };
+    render(
+      <MemoryRouter>
+        <AgentList agents={[active]} shellPanes={[shell]} wide={{ columns: 1 }} bridge="connected" stale onOpen={() => {}} />
+      </MemoryRouter>,
+    );
+    const grouped = document.querySelector<HTMLElement>("[data-space]")!;
+    const agent = within(grouped).getByRole("button", { name: /job 1\.1.*was working/u });
+    expect(agent.querySelectorAll('[data-glide="dot"]')).toHaveLength(1);
+    expect(within(agent).getAllByText("was working")).toHaveLength(1);
+    const bare = grouped.querySelector<HTMLElement>('[data-pane-row="w1:p2"]')!;
+    expect(within(bare).getByText("shell")).toBeInTheDocument();
+    expect(bare.querySelector('[data-slot="grouped-row-state"]')).toBeNull();
   });
 
   it("keeps the list in place order: a waiting Space is not moved up", () => {

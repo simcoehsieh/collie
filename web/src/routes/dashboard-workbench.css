@@ -1,0 +1,102 @@
+/* Applied by the home route only when it has a desktop viewport and live panes. */
+.dashboard-heading {
+  margin: clamp(1.5rem, 2.4vw, 2.5rem) 0 1.25rem;
+  color: var(--foreground);
+  font-size: clamp(1.75rem, 2.1vw, 2.25rem);
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+}
+
+.dashboard-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(1.25rem, 2.4vw, 2.5rem);
+}
+
+.dashboard-workbench.with-rail {
+  grid-template-columns: minmax(0, 1fr) clamp(17.5rem, 25%, 23rem);
+}
+
+[data-slot="dashboard-primary"],
+[data-slot="dashboard-rail"] {
+  min-width: 0;
+}
+
+[data-slot="dashboard-rail"] {
+  display: grid;
+  align-content: start;
+  gap: 1.25rem;
+}
+
+[data-slot="dashboard-rail"] > section {
+  min-width: 0;
+  padding: 0;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 0.75rem);
+  background: var(--card);
+}
+
+[data-slot="dashboard-rail"] > section > :first-child {
+  padding: 0.45rem 0.9rem;
+}
+
+[data-slot="dashboard-rail"] h2 > button {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: -0.01em;
+  color: var(--card-foreground);
+}
+
+[data-slot="dashboard-rail"] [data-slot="list-group"] {
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 var(--radius-lg, 0.75rem) var(--radius-lg, 0.75rem);
+  box-shadow: none;
+}
+
+.dashboard-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1.25rem;
+  border-top: 1px solid var(--border);
+  margin-top: 2.25rem;
+  padding: 0.875rem 0 max(0.875rem, var(--safe-bottom));
+}
+
+.dashboard-footer > * {
+  flex-basis: 100%;
+  padding: 0;
+}
+
+.dashboard-footer > button {
+  flex-basis: auto;
+  width: auto;
+  justify-content: start;
+}
+
+.dashboard-footer > :last-child {
+  flex-basis: auto;
+  margin-inline-start: auto;
+  text-align: end;
+}
+
+[data-slot="dashboard-rail"] [data-slot="space-overview"] label:has(input[type="search"]) {
+  margin: 0.625rem 0.875rem;
+  padding: 0 0.625rem;
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+
+[data-slot="dashboard-rail"] [data-slot="quota-window"] > :first-child {
+  font-size: 0.75rem;
+}
+
+[data-slot="dashboard-rail"] [data-slot="quota-window"] > span {
+  font-size: 0.6875rem;
+}

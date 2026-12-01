@@ -47,7 +47,7 @@ import { scopeKey, type Scope } from "@/lib/scope";
 import { besideOf, type NewTabTarget } from "@/hooks/use-new-tab-or-sheet";
 import { tabCreateKey } from "@/hooks/use-spaces";
 import { MachineRun, ListColumns, SpaceGrid, WaitingBand, WideSpace } from "@/components/wide-dashboard";
-import { machineRuns, SPACE_WIDTH, waitingPanes } from "@/lib/wide-dashboard";
+import { machineRuns, waitingPanes } from "@/lib/wide-dashboard";
 import { AgentCard } from "./agent-card";
 import { PinHint } from "./pin-hint";
 import { WorkspaceNewTab } from "./workspace-new-tab";
@@ -226,11 +226,9 @@ interface AgentListProps {
    */
   filter?: DashFilterControl;
   /**
-   * The dashboard on a large screen (ADR 0158): the groups are drawn as a grid of `columns` fixed Space
-   * columns under a band of the sessions that need you, and the control block is one row across the grid.
-   * Filters, the freeze, the still list, pins and the order behave as on the phone. The route gives it on the
-   * Dashboard tab in the `expanded` width class with Large-screen layout not Off, and `columns` comes from the
-   * measured width (`spaceColumns`). Absent, the list is the phone's column, byte for byte.
+   * The desktop dashboard reuses the phone's filters, pins, ordering and row actions.
+   * The workspace list fills its column beside the utility rail. A caller displaying an
+   * explicit multi-column grid (such as the playground) may request more tracks.
    */
   wide?: { columns: number; tail?: ReactNode };
   /** The large screen's Files view: the space filter is capped at 320px rather than spanning the bar. */
@@ -751,17 +749,41 @@ export const AgentList = memo(function AgentList({
   // A pinned row is the same 44px row at `scope="herd"`: it sits outside its workspace heading, so
   // line 2 names the place (`space › tab`). Same tap, same scope (`onOpen` resolves it from the pane),
   // same hold.
-  // `band` is the large screen's card in the band above the grid (ADR 0158): the same row's session, so it
+  // The large screen repeats a waiting pane in the band above the workspace list, so that copy
   // carries no DOM id (the row in its Space has it) and draws the card density, with the question.
   //
   // FORK: every row is swipe-to-close when the caller handed one down — a pane the operator is done
   // with is decided HERE, on the list, and the close it used to take was three screens away inside
   // the pane. The wrapper only reveals a button; the button is the two-tap (swipe-close.tsx). The
   // large screen's band card is the same session again, so it takes no swipe.
-  const row = (a: AgentView, scope: "place" | "herd" = "place", band = false) =>
-    onClosePane === undefined || band ? (
-      card(a, scope, band)
-    ) : (
+  const row = (
+    a: AgentView,
+    scope: "place" | "herd" = "place",
+    context: "list" | "workspace" | "band" = "list",
+  ) => {
+    const band = context === "band";
+    const card = (
+      <AgentCard
+        key={paneRowKey(a)}
+        id={band ? undefined : rowDomId(paneRowKey(a))}
+        agent={a}
+        onClick={(el) => onOpen(a, el)}
+        glideKey={glideKeyOf?.(a)}
+        onPress={onPress && (() => onPress(a))}
+        onHold={onHold && (() => onHold(a))}
+        scope={scope}
+        desktopGroup={context === "workspace"}
+        statusStyle="dot"
+        density={band ? "card" : "row"}
+        unseen={bucketOf(a) === "ready"}
+        tint
+        stale={stale}
+        match={hitOf(a)}
+        draftScope={paneScope(viewScope ?? newTab?.scope ?? NO_SCOPE, a, servers, registry ?? newTab?.sessions)}
+      />
+    );
+    if (onClosePane === undefined || band) return card;
+    return (
       <SwipeClose
         key={paneRowKey(a)}
         label={t("home.close.label")}
@@ -769,29 +791,10 @@ export const AgentList = memo(function AgentList({
         closingLabel={t("home.close.closing")}
         onConfirm={() => onClosePane(a)}
       >
-        {card(a, scope, band)}
+        {card}
       </SwipeClose>
     );
-
-  const card = (a: AgentView, scope: "place" | "herd" = "place", band = false) => (
-    <AgentCard
-      key={paneRowKey(a)}
-      id={band ? undefined : rowDomId(paneRowKey(a))}
-      agent={a}
-      onClick={(el) => onOpen(a, el)}
-      glideKey={glideKeyOf?.(a)}
-      onPress={onPress && (() => onPress(a))}
-      onHold={onHold && (() => onHold(a))}
-      scope={scope}
-      statusStyle="dot"
-      density={band ? "card" : "row"}
-      unseen={bucketOf(a) === "ready"}
-      tint
-      stale={stale}
-      match={hitOf(a)}
-      draftScope={paneScope(viewScope ?? newTab?.scope ?? NO_SCOPE, a, servers, registry ?? newTab?.sessions)}
-    />
-  );
+  };
 
   const summary = (
     <StatusSummaryLine
@@ -806,6 +809,7 @@ export const AgentList = memo(function AgentList({
         // The row around the line (`min-h-11`, below) exists exactly when a switch or an order select does,
         // and it is the 44px the reach fills; the line alone has no room for it.
         (onNeedsYouOnlyChange || onOrderChange) && cn("min-w-0 flex-1", SUMMARY_LINE_TAP_TARGET),
+        wide !== undefined && "flex-1",
         "transition-opacity",
         stale && "opacity-50",
       )}
@@ -870,7 +874,7 @@ export const AgentList = memo(function AgentList({
   );
 
   // THE DASHBOARD ON A LARGE SCREEN (ADR 0158). The same filters, freeze and rows as the phone's list, laid
-  // out as a band of what needs you over a grid of fixed Space columns, and the control block as one row.
+  // out as a band of what needs you over fluid workspace groups, with the controls at the top.
   if (wide !== undefined) {
     const { columns } = wide;
     // THE BAND is a copy, drawn from the Spaces the filters left, in the list's order. A session in it keeps its
@@ -884,21 +888,19 @@ export const AgentList = memo(function AgentList({
     const bandOpen = waiting.length > 0;
     const place = !ranked && bestRows === null && !renderBody;
     return (
-      <div ref={listRoot} data-slot="wide-dashboard" className="flex flex-col pb-4">
-        {/* THE COMMAND ROW STAYS (ADR 0158, addendum 2026-11-21): the summary, the filter, the order, the switch, the
-            magnifier and New, sticky under the header on the page plane, so New and the filter are always in reach.
-            It wears the page's own ground (the theme's grain, fixed to the window like the page's, which never scrolls),
-            so it is no band of its own. It reaches over the gutters so a focus ring at a card's edge passes under it, and it tells the scroller
-            its height (`scroll-padding-top`), so a row brought into view by focus or a jump stops below it. */}
-        <div ref={setCommandRow} data-slot="wide-command-row" className="sticky top-0 z-10 -mx-6 flex flex-col gap-1 bg-background px-6 pb-3 pt-1 [background-attachment:fixed] [background-image:var(--ground-image)] [background-size:var(--ground-size)]">
-          <div className="flex min-h-11 items-center gap-3">
+      <div ref={listRoot} data-slot="wide-dashboard" className="flex min-w-0 flex-col pb-4">
+        {/* Keep the available filters and actions in reach as the workspace list scrolls. */}
+        <div ref={setCommandRow} data-slot="wide-command-row" className="sticky top-0 z-10 flex flex-col gap-1 bg-background pb-3 pt-1 [background-attachment:fixed] [background-image:var(--ground-image)] [background-size:var(--ground-size)]">
+          <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1">
             {summary}
-            {filterSelect("w-72 shrink-0")}
+            {filterSelect("min-w-32 w-48 max-w-full")}
             {orderSlot}
-            <div className="-mr-2 flex shrink-0 items-center">
-              {switchSlot}
-              {magnifier}
-            </div>
+            {(switchSlot || magnifier) && (
+              <div className="flex shrink-0 items-center">
+                {switchSlot}
+                {magnifier}
+              </div>
+            )}
             {wide.tail}
           </div>
           {fieldSlot}
@@ -908,7 +910,7 @@ export const AgentList = memo(function AgentList({
         <Collapse open={bandOpen}>
           {bandOpen ? (
             <WaitingBand count={waiting.length} columns={columns}>
-              {waiting.map((a) => row(a, "herd", true))}
+              {waiting.map((a) => row(a, "herd", "band"))}
             </WaitingBand>
           ) : null}
         </Collapse>
@@ -921,7 +923,7 @@ export const AgentList = memo(function AgentList({
             </section>
           )}
 
-          {pinHintHere && <PinHint open={pinHintOpen} onFocusLeaves={focusFirstRow} width={SPACE_WIDTH} />}
+          {pinHintHere && <PinHint open={pinHintOpen} onFocusLeaves={focusFirstRow} />}
 
           {bestRows === null && ranked && rankedShown.length > 0 && (
             <section id={RANKED_ID} aria-labelledby={RANKED_HEADING_ID} className="flex scroll-mt-4 flex-col gap-2">
@@ -942,7 +944,7 @@ export const AgentList = memo(function AgentList({
                 <SpaceGrid columns={columns}>
                   {run.items.map(({ group: g, rows }) => (
                     <WideSpace key={g.key} group={g} id={groupDomId(g.key)} trailing={headingNewTab(g)}>
-                      {rows.map((a) => row(a, workspaceGroupKey(a) === g.key ? "place" : "herd"))}
+                      {rows.map((a) => row(a, workspaceGroupKey(a) === g.key ? "place" : "herd", "workspace"))}
                     </WideSpace>
                   ))}
                 </SpaceGrid>

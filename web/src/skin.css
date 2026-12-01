@@ -181,6 +181,95 @@ header:has(> [data-slot="collapse"] [data-slot="header-row"]) {
   letter-spacing: -0.005em;
 }
 
+/* Desktop pane rows have room to show a full task name. Both the controls and the workspace
+   tracks respond to this list's width, including when a utility column sits alongside it. */
+[data-slot="wide-dashboard"] {
+  container: dashboard-list / inline-size;
+}
+@container dashboard-list (min-width: 58rem) {
+  [data-slot="wide-rows"]:has(> [data-space]:nth-child(3)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+[data-slot="wide-rows"] [data-space] > :first-child {
+  background-color: color-mix(in srgb, var(--muted) 36%, var(--card));
+}
+[data-slot="wide-rows"] [data-space] h2 > span {
+  font-size: 1.0625rem;
+  line-height: 1.4;
+  letter-spacing: -0.015em;
+}
+[data-slot="wide-rows"] [data-space] h2 .truncate {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-slot="wide-dashboard"] [data-pane-row] {
+  min-height: 3rem;
+  height: auto;
+  padding: 0.625rem 1rem;
+}
+[data-slot="wide-dashboard"] [data-slot="agent-row-title"] {
+  --title-leading: 1.375rem;
+  line-height: var(--title-leading);
+}
+[data-slot="wide-dashboard"] [data-glide="name"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-slot="wide-dashboard"] [data-glide="dot"],
+[data-slot="wide-dashboard"] [data-glide="tile"] {
+  align-self: flex-start;
+}
+[data-slot="wide-dashboard"] [data-glide="dot"] {
+  margin-top: calc((var(--title-leading) - 0.75rem) / 2);
+}
+[data-slot="wide-dashboard"] [data-glide="tile"] {
+  margin-top: calc((var(--title-leading) - 1rem) / 2);
+}
+[data-slot="wide-dashboard"] [data-pane-row]:not(:has([data-slot="grouped-row-state"])) [data-glide="tile"]:first-child {
+  /* A shell has no status dot. Keep the tile and title columns on the same edges. */
+  margin-inline-start: 1.125rem;
+}
+[data-slot="wide-dashboard"] [data-slot="agent-row-title"] > .invisible {
+  display: none;
+}
+[data-slot="wide-dashboard"] [data-slot="agent-row-detail"],
+[data-slot="wide-dashboard"] [data-slot="agent-status-line"] {
+  /* 10px of status, 16px of tile and the two 8px gaps before the task name. */
+  margin-inline-start: var(--task-text-inset, 2.625rem);
+}
+
+[data-slot="wide-dashboard"] [data-live-title] {
+  height: auto;
+  min-height: 1rem;
+}
+[data-slot="wide-dashboard"] [data-live-title] .truncate {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@container dashboard-space (min-width: 36rem) {
+  [data-slot="wide-rows"] [data-pane-row] {
+    --task-text-inset: 1.5rem;
+  }
+  [data-slot="wide-rows"] [data-slot="grouped-row-state"] {
+    order: 1;
+    width: 7rem;
+    min-height: var(--title-leading);
+    padding-inline-start: 0.75rem;
+    gap: 0.5rem;
+    font-size: 0.75rem;
+    line-height: 1.2;
+    color: var(--muted-foreground);
+  }
+  [data-slot="wide-rows"] [data-slot="grouped-row-state"] [data-glide="dot"] {
+    align-self: center;
+    margin-top: 0;
+  }
+  [data-slot="wide-rows"] [data-pane-row]:not(:has([data-slot="grouped-row-state"])) [data-glide="tile"]:first-child {
+    margin-inline-start: 0;
+  }
+}
+
 /* ── Sheet chrome ───────────────────────────────────────────────────────────────────────── */
 [data-slot="sheet-title-row"] {
   padding-bottom: 0.625rem;

@@ -1,3 +1,5 @@
+import "./dashboard-workbench.css";
+
 import { LayoutGrid, Library } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useRevalidator } from "react-router";
@@ -94,6 +96,7 @@ const NO_TRICK_SESSIONS: readonly AgentView[] = [];
  */
 /** The large screen's Files view: its column's widest, in CSS px. */
 const FILES_VIEW_MAX = 720;
+const DASHBOARD_MAX = 1536;
 
 function ChangesTabBody({
   groups,
@@ -163,6 +166,23 @@ function WideColumn({ width, children }: { width: number; children: ReactNode })
 
 function PhoneParts({ on, children }: { on: boolean; children: ReactNode }) {
   return on ? <div className="-mx-4">{children}</div> : <>{children}</>;
+}
+
+function DashboardBody({ desktop, emptyWide, children, rail }: { desktop: boolean; emptyWide: boolean; children: ReactNode; rail: ReactNode }) {
+  if (desktop) {
+    return (
+      <div data-slot="dashboard-workbench" className={rail ? "dashboard-workbench with-rail" : "dashboard-workbench"}>
+        <div data-slot="dashboard-primary">{children}</div>
+        {rail && <aside data-slot="dashboard-rail">{rail}</aside>}
+      </div>
+    );
+  }
+  return (
+    <>
+      {children}
+      {emptyWide ? <div className="mx-auto" style={{ maxWidth: SPACE_WIDTH }}><PhoneParts on>{rail}</PhoneParts></div> : rail}
+    </>
+  );
 }
 
 // Dashboard home screen. Every pane sits under the workspace it lives in, in the multiplexer's own
@@ -391,11 +411,8 @@ export function HomeRoute() {
   // scrolls, so nothing else restores this. Keyed on the scope (host + session), so two herdr
   // sessions — or two crew members — keep independent positions. See lib/scroll-memory.ts.
   const scrollRef = useScrollMemory<HTMLDivElement>(`home:${scopeKey(data.scope)}`);
-  // THE DASHBOARD ON A LARGE SCREEN (ADR 0158). In the window's `expanded` width class, and with Large-screen
-  // layout not Off (the class reads compact then, `useWidthClass`), the home route is no longer the phone's
-  // 640px column: the header, the grid of Spaces and the tab bar are as wide as the grid. The number of
-  // columns is read from the width of the scroller itself, the room inside it without its scrollbar, and never
-  // from the window. Compact and medium, and Off at any width, draw the phone's column exactly as before.
+  // Width classes include the height, keyboard and large-screen preference rules. Files and the
+  // empty states use their original sized columns; the live dashboard uses its fluid canvas.
   const wide = useWidthClass() === "expanded";
   const [measureScroller, scrollerWidth] = useElementWidth<HTMLDivElement>(window.innerWidth, "client");
   const setScroller = useCallback(
@@ -406,7 +423,6 @@ export function HomeRoute() {
     [scrollRef, measureScroller],
   );
   const columns = spaceColumns(scrollerWidth);
-  const columnWidth = contentWidth(columns);
   // ON A LARGE SCREEN THERE IS NO TAB BAR AT THE FOOT (ADR 0158, addendum 2026-11-21). The views, and the tricks'
   // items after them, are the views control in the header, and the New button is the last control of the
   // command row over the grid, so nothing floats. The phone, the tablet and Off keep the bar and the button.
@@ -433,10 +449,10 @@ export function HomeRoute() {
   }, [focusPending]);
   // "+ New" shrinks to the round "+" once the list has scrolled, and grows back at the top (card 3.2).
   const scrolled = useScrolledPast(scrollRef, 24);
-  // Only the Dashboard tab with herd rows is the grid. Crew, Files and the durable home keep the phone's column,
-  // centred under the wide header, and the parts under the grid (Launch, the Spaces navigator, Programs, the
-  // Tricks Space) stand in one Space's width after the last Space.
+  // The live dashboard has a fluid working area and a rail. Other views keep their own column widths.
   const gridList = wide && view === "dashboard" && !screenless;
+  const workbench = gridList && !herdEmpty;
+  const columnWidth = workbench ? DASHBOARD_MAX : contentWidth(columns);
   const inColumn = (node: ReactNode) => (wide ? <WideColumn width={columnWidth}>{node}</WideColumn> : node);
   // The Files view on a large screen (ADR 0173): one line a space, in a column of at most
   // FILES_VIEW_MAX px that starts at the grid's left edge, under the mark, and scrolls with the page.
@@ -454,14 +470,33 @@ export function HomeRoute() {
     ) : (
       node
     );
-  const underGrid = (node: ReactNode) =>
-    gridList ? (
-      <div className={cn(emptyHome && "mx-auto")} style={{ width: SPACE_WIDTH }}>
-        <PhoneParts on>{node}</PhoneParts>
-      </div>
-    ) : (
-      node
-    );
+  // Keep one mounted set of controls. Their preferences and drill-in targets are shared by both layouts.
+  // FORK: launchers.toml supplies the pane's new-tab picker. A home launcher would create a new workspace.
+  const showDashboardSections = view === "dashboard" && !screenless;
+  const rail = !showDashboardSections ? null : needsYouOnly ? (
+    programsWaiting.length > 0 && <ProgramSection programs={programsWaiting} servers={data.servers} onOpen={openProgram} />
+  ) : (
+    <>
+      {programsFirst && <ProgramSection programs={programs} servers={data.servers} onOpen={openProgram} />}
+      {!(wide && herdEmpty && data.workspaces.length === 0) && (
+        <SpaceOverview
+          workspaces={isolateSpaces(data.workspaces, isolatedSpaces)}
+          agents={navPanes.agents}
+          shellPanes={navPanes.shellPanes}
+          host={navHost}
+          onOpen={drillInto}
+          onNewSpace={FORK_NEW_PAGE_ON ? openNew : undefined}
+          creatingSpace={creatingSpace}
+          open={spacesOpen}
+          onOpenChange={setSpacesOpen}
+          scope={data.scope}
+        />
+      )}
+      {!programsFirst && <ProgramSection programs={programs} servers={data.servers} onOpen={openProgram} />}
+      {quotaOn && <QuotaCard open={prefs.quotaOpen} onOpenChange={setQuotaOpen} />}
+      <TrickSpaceSection sessions={data.trickSessions ?? NO_TRICK_SESSIONS} onOpen={openTrickSession} />
+    </>
+  );
   // The scroller's foot, in the phone's order, and on a large screen in one Space's width under the grid.
   const footer = (
     <>
@@ -598,10 +633,12 @@ export function HomeRoute() {
         <main className={cn("flex-1", emptyHome && "flex flex-col justify-center")}>
           {inColumn(
             <>
+          {workbench && <h1 className="dashboard-heading">{t("home.tabs.dashboard")}</h1>}
           {/* THE TRICKS' TILES (the `dashboard` place, 2026-11-10): one per trick, in a strip at the top
               of the Dashboard view, above the summary line. Not on Crew or Files. Nothing at all while
               no trick has a tile; it arrives and leaves through Collapse (DESIGN.md §11). */}
           {view === "dashboard" && <TrickDashboardStrip sessions={data.trickSessions ?? NO_TRICK_SESSIONS} onOpenSession={openTrickSession} />}
+          <DashboardBody desktop={workbench} rail={rail} emptyWide={emptyHome}>
           {/* One list: every pane under the workspace it lives in, or one ranked list in Activity and
               Cache order (components/agent-list.tsx). Bare shells go in with the agents — grouped by
               place they sit beside the work they belong to, which is what stopped them being a pen
@@ -701,7 +738,7 @@ export function HomeRoute() {
               wide={
                 gridList
                   ? {
-                      columns,
+                      columns: workbench ? 1 : columns,
                       tail:
                         fabOffered ? (
                           <FabButton size="compact" label={t("home.new.label")} busy={creatingSpace || launching.size > 0} onClick={openNew} />
@@ -712,58 +749,14 @@ export function HomeRoute() {
             />,
             )
           )}
-          {/* Launch and the Spaces navigator belong to the whole herd, so they sit under the Dashboard
-              with the needs-you switch off. The filtered list and the other tabs are narrower, and
-              a launcher under them would read as part of that list.
-
-              THE LAUNCH STRIP IS DELIBERATELY NOT HERE (fork, 2026-09-06). Upstream renders the
-              operator's `launchers.toml` rows as one-tap buttons on the dashboard, and a tap
-              CREATES A THROWAWAY SPACE running that command — which reads as a picker but behaves
-              as a create, and that is what made it confusing rather than useful here.
-
-              `launchers.toml` itself is KEPT: agent-chat.tsx still reads it for the tab strip's
-              "+" hold, where the same rows do the thing their shape promises (pick what the "+"
-              opens). The two consumers are independent, so removing this line removes exactly the
-              dashboard strip and nothing else. To restore upstream's behaviour, put back:
-                <LaunchStrip open={prefs.launchOpen} onOpenChange={setLaunchOpen} scope={data.scope} />
-              plus its import and the `setLaunchOpen` binding from useDashPrefs. */}
-          {view === "dashboard" && needsYouOnly && !screenless &&
-            underGrid(<ProgramSection programs={programsWaiting} servers={data.servers} onOpen={openProgram} />)}
-          {view === "dashboard" && !needsYouOnly && !screenless &&
-            underGrid(
-            <>
-              {/* Above the Spaces while a program has a question that waits on you. */}
-              {programsFirst && <ProgramSection programs={programs} servers={data.servers} onOpen={openProgram} />}
-              {/* With no Space and no session the centred empty state is the whole page: no "Spaces (0)" beside it. */}
-              {!(wide && herdEmpty && data.workspaces.length === 0) && (
-              <SpaceOverview
-                workspaces={isolateSpaces(data.workspaces, isolatedSpaces)}
-                agents={navPanes.agents}
-                shellPanes={navPanes.shellPanes}
-                host={navHost}
-                onOpen={drillInto}
-                onNewSpace={FORK_NEW_PAGE_ON ? openNew : undefined}
-                creatingSpace={creatingSpace}
-                open={spacesOpen}
-                onOpenChange={setSpacesOpen}
-                scope={data.scope}
-              />
-              )}
-              {!programsFirst && <ProgramSection programs={programs} servers={data.servers} onOpen={openProgram} />}
-              {/* FORK: what the three agents have left (components/quota-card.tsx). Under Spaces
-                  and above the footer: it is information, not a thing to act on, so it sits below
-                  everything that is. Foldable like Spaces; the fold is a dash pref. */}
-              {quotaOn && <QuotaCard open={prefs.quotaOpen} onOpenChange={setQuotaOpen} />}
-              {/* The Tricks Space (M94 slice 03): a trick's own sessions, after the Programs, outside the
-                  herd's groups and counts. Nothing when no trick has a session part. */}
-              <TrickSpaceSection sessions={data.trickSessions ?? NO_TRICK_SESSIONS} onOpen={openTrickSession} />
-            </>,
-            )}
+          </DashboardBody>
             </>,
           )}
         </main>
 
-        {wide ? (
+        {workbench ? (
+          <WideColumn width={columnWidth}><footer className="dashboard-footer">{footer}</footer></WideColumn>
+        ) : wide ? (
           <WideColumn width={columnWidth}>
             {/* Under the grid the foot lines stand in the first Space's column; under a centred column (Files, Crew,
                 the durable home, an empty dashboard) they centre with it. */}

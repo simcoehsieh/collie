@@ -70,6 +70,8 @@ interface PaneMetaProps {
   onOpenCache?: () => void;
   /** The member's plain name on the host chip, never `<host> · <mux>`: the dashboard row has no room for two parts. */
   plainHost?: boolean;
+  /** The workspace group already names this machine. Session and cache still use the pane's host. */
+  hostInHeading?: boolean;
   /**
    * The large screen's pane header (2026-11-21): the machine and the time at 12px, the size of the place and the
    * branch beside them, and their glyphs and the dot between them at full strength.
@@ -78,13 +80,13 @@ interface PaneMetaProps {
   className?: string;
 }
 
-export function PaneMeta({ host, cache, session, onOpenCache, plainHost, full = false, className }: PaneMetaProps) {
+export function PaneMeta({ host, cache, session, onOpenCache, plainHost, hostInHeading = false, full = false, className }: PaneMetaProps) {
   return (
     <div
       data-slot="pane-meta"
       className={cn("flex h-3 shrink-0 items-baseline gap-1.5", className)}
     >
-      <HostChip host={host} variant="bare" plain={plainHost} className={full ? "text-xs/3" : undefined} />
+      {!hostInHeading && <HostChip host={host} variant="bare" plain={plainHost} className={full ? "text-xs/3" : undefined} />}
       <SessionChip session={session} host={host} />
       {/* THE SEPARATOR IS THE CSS'S TO DECIDE, NOT A PREDICATE'S. The dot belongs between the
           address and the reading and nowhere else, and asking "is the host shown?" here would be a
