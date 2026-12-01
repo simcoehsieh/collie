@@ -68,11 +68,11 @@ function renderChat(overrides: Partial<ComponentProps<typeof AgentChat>> = {}) {
 
 const handle = () => document.querySelector('[data-slot="pane-nav-handle"]');
 
-it("remembers the device's transcript default while missing journals and saved Terminal panes keep the mirror", async () => {
+it.each([false, true])("remembers the transcript default while missing journals and saved Terminal panes keep the mirror (desktop strip: %s)", async (inStrip) => {
   localStorage.setItem("collie:dash-prefs:v1", JSON.stringify({ paneView: "terminal" }));
   __resetDashPrefs();
   const agent = { ...fixtureAgents[0]!, hasSession: true };
-  const open = () => renderChat({ agent, agents: [agent] });
+  const open = () => renderChat({ agent, agents: [agent], inStrip });
   let readable = false;
   const requested = vi.fn();
   server.use(http.get(/\/api\/pane\/[^/]+\/history/, ({ request }) => {

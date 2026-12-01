@@ -1834,6 +1834,15 @@ export function AgentChat({
   const transcript = usePaneTranscript({ paneId, scope, enabled: readTranscript, mirrorText: readTranscript ? display : "" });
   const transcriptMode = readTranscript && (chosenView === "transcript" || (!transcript.unavailable && transcript.entries.length > 0));
 
+  // The desktop pane has no tab strip. Place the same control in its focused header.
+  const transcriptToggle = transcriptOffered && (
+    <ViewToggle
+      value={transcriptMode ? "transcript" : "terminal"}
+      disabled={dialogPresent || findOpen || screenForced || agentView.showing}
+      onChange={(view) => setPaneView(paneKey, view)}
+    />
+  );
+
   // The newest reply, REPLACING the mirror rows that could only hold its end.
   //
   // The mirror IS the viewport for an agent pane (alternate screen, no scrollback ring), so a reply
@@ -3009,7 +3018,8 @@ export function AgentChat({
                     that row aligns to its TOP instead, which put the artifacts chip ~16px above the
                     menu glyph beside it (the operator's phone, 2026-09-16). Their own row centres
                     them against the same 60px, so the two read as one cluster again. */}
-                <span className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
+                {inStrip && transcriptToggle}
                 {/* FORK: the "3 files · +82 −11" chip that stood here is gone (2026-09-11, Simcoe:
                     it took header width and was never tapped). The numbers are still one tap away
                     in the pane menu's Changes row, and the mirror's own file chips still draw from
@@ -3026,7 +3036,7 @@ export function AgentChat({
                 {paneArtifactCount > 0 && (
                   <ArtifactCountChip count={paneArtifactCount} onClick={() => setDrawer("artifacts")} />
                 )}
-                </span>
+                </div>
                 <button
                   ref={paneMenuButton}
                   type="button"
@@ -3590,13 +3600,7 @@ export function AgentChat({
                     // row and ellipsised the four controls beside it; view-toggle.tsx has the rest.
                     trailing={
                       <>
-                        {transcriptOffered && (
-                          <ViewToggle
-                            value={transcriptMode ? "transcript" : "terminal"}
-                            disabled={dialogPresent || findOpen}
-                            onChange={(view) => setPaneView(paneKey, view)}
-                          />
-                        )}
+                        {transcriptToggle}
                         {foldControl}
                       </>
                     }
