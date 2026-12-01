@@ -1,7 +1,13 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { loadConfig } from "../config.ts";
+import { NotifyPrefsStore } from "../notify-prefs.ts";
 
 import { AskPush } from "../durable/ask-push.ts";
-import { AskGuardStore } from "../durable/guard.ts";
+import { AskGuardStore, DEFAULT_GUARD_LIMITS } from "../durable/guard.ts";
 import type { NotifyClock } from "../notifications.ts";
 import type { PushMessage } from "../push.ts";
 import type { AgentStatus, PaneWire } from "../types.ts";
@@ -73,7 +79,7 @@ function notifier(
     push,
     mute: { isMuted: opts.muted ?? (() => false) },
     delayMs: 5_000,
-    isNotifiable: opts.notifiable ?? ((s) => s === "blocked" || s === "done"),
+    prefs: { isNotifiable: opts.notifiable ?? ((s) => s === "blocked" || s === "done") },
     individual: opts.individual,
   });
   return { clock, push, peer };
@@ -317,6 +323,126 @@ describe("PeerNotifier — the lead's snooze and prefs are crew-wide by construc
   });
 });
 
+// Exercise the operator's policy and the lead's actual peer notification coordinator together.
+// The disk fixture holds only this test's preferences; the sender records JS objects in memory.
+describe("peer delivery through the lead's real pane and session rules", () => {
+  const dirs: string[] = [];
+  afterAll(async () => { await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true }))); });
+
+  async function world(individual = true, asks?: AskPush) {
+    const stateDir = await mkdtemp(join(tmpdir(), "collie-crew-notify-"));
+    dirs.push(stateDir);
+    const prefs = new NotifyPrefsStore(loadConfig({ HOME: stateDir, COLLIE_STATE_DIR: stateDir }), () => 1000,
+      async () => [{ label: "alfred-chat", mode: "blocked" }, { label: "aux-", mode: "mute" }],
+      async () => [{ session: "dev", mode: "mute" }]);
+    await prefs.refreshOperatorRules();
+    await prefs.set({ done: true, individual, panes: [{ paneId: "local-slot", mode: "mute" }] });
+    const clock = new FakeClock();
+    const push = new RecordingPush();
+    const peer = new PeerNotifier({
+      clock, push, asks, delayMs: 1000, mute: { isMuted: () => false },
+      individual: () => prefs.current().individual,
+      prefs,
+    });
+    return { peer, push, clock, prefs };
+  }
+
+  for (const individual of [true, false]) {
+    test(`alfred-chat receives blocked only, while Agentry receives a completed turn (individual=${individual})`, async () => {
+      const { peer, push, clock } = await world(individual);
+      const chat = (status: AgentStatus) => pane("assistant", status, "claude", { workspaceLabel: "Alfred", paneLabel: "alfred-chat" });
+      const work = (status: AgentStatus) => pane("work", status, "codex", { workspaceLabel: "Agentry" });
+      peer.observe("studio-core", body([chat("working"), work("working")]));
+      peer.observe("studio-core", body([chat("idle"), work("idle")]));
+      clock.fireAll();
+      expect(push.sent.map((m) => [m.titleCode, m.paneId])).toEqual([["agent.done", "work"]]);
+
+      // Resolve the previous turn before the assistant requests approval on a later turn.
+      peer.observe("studio-core", body([chat("working"), work("working")]));
+      push.sent.length = 0;
+      peer.observe("studio-core", body([chat("blocked"), work("working")]));
+      clock.fireAll();
+      expect(push.sent.map((m) => [m.titleCode, m.paneId])).toEqual([["agent.blocked", "assistant"]]);
+    });
+  }
+
+  test("untagged panes inherit the peer's primary session mute; a tagged visible session keeps its own policy", async () => {
+    const { peer, push, clock } = await world();
+    const primary = { name: "dev", isPrimary: true, reachable: true, agents: 1, working: 0, blocked: 0 };
+    const other = { ...primary, name: "app", isPrimary: false };
+    const snapshot = (status: AgentStatus): PeerSnapshotBody => ({
+      ...body([pane("untagged", status), pane("explicit", status, "codex", { session: "dev" }), pane("visible", status, "codex", { session: "app" })]),
+      sessions: [other, primary],
+    });
+    peer.observe("studio-core", snapshot("working"));
+    peer.observe("studio-core", snapshot("blocked"));
+    clock.fireAll();
+    expect(push.sent.map((m) => [m.titleCode, m.paneId])).toEqual([["agent.blocked", "visible"]]);
+  });
+
+  test("a peer pane cannot borrow the lead's local-id mute or claim another machine's identity", async () => {
+    const { peer, push, clock } = await world();
+    const seen = (status: AgentStatus) => body([pane("local-slot", status, "codex", { host: "another-machine" })]);
+    peer.observe("studio-core", seen("working"));
+    peer.observe("studio-core", seen("done"));
+    clock.fireAll();
+    expect(push.sent.map((m) => [m.titleCode, m.paneId, m.host])).toEqual([["agent.done", "local-slot", "studio-core"]]);
+  });
+
+  test("a phone rule with both a lead pane id and a persistent label still matches that label on the peer", async () => {
+    const { peer, push, clock, prefs } = await world();
+    await prefs.set({ panes: [{ paneId: "retired-lead-id", label: "portable-rule", mode: "mute" }] });
+    const rows = (status: AgentStatus) => body([
+      pane("new-peer-id", status, "codex", { tabLabel: "portable-rule" }),
+      pane("retired-lead-id", status, "codex", { tabLabel: "unrelated work" }),
+    ]);
+    peer.observe("studio-core", rows("working"));
+    peer.observe("studio-core", rows("done"));
+    clock.fireAll();
+    expect(push.sent.map((m) => m.paneId)).toEqual(["retired-lead-id"]);
+  });
+
+  test("unmuting an open peer ask does not resurrect it, and muted asks spend none of the hourly quota", async () => {
+    const asks = new AskPush(new AskGuardStore(null, { ...DEFAULT_GUARD_LIMITS, pushPerHostHour: 1 }), () => 1000);
+    const { peer, push, clock, prefs } = await world(true, asks);
+    await prefs.set({ panes: [{ label: "maintenance", mode: "mute" }] });
+    const observe = (ids: string[]) => {
+      const items = ids.map((id) => ({ id, kind: "permission", toolCallId: id, revision: 1, title: "Fixture request",
+        itemId: id, options: [{ id: "allow", label: "Allow", effect: "allow" as const }] }));
+      peer.observe("studio-core", body([pane("work", "blocked", "codex", { tabLabel: "Maintenance", asks: items })]));
+      clock.fireAll();
+    };
+    observe(["old-one", "old-two"]);
+    expect(push.sent).toEqual([]);
+    await prefs.set({ panes: [] });
+    peer.applyPrefs();
+    observe(["old-one", "old-two"]);
+    expect(push.sent).toEqual([]);
+    observe(["old-one", "old-two", "fresh"]);
+    expect(push.sent.map((m) => [m.titleCode, m.paneId])).toEqual([["ask.permission", "work"]]);
+  });
+
+  test("a muted session sends neither a permission nor an ask-flood announcement; a visible session can send both", async () => {
+    const limits = { ...DEFAULT_GUARD_LIMITS, pushPerHostHour: 1 };
+    const asks = new AskPush(new AskGuardStore(null, limits), () => 1000);
+    const { peer, push, clock } = await world(true, asks);
+    const ask = (i: number) => ({
+      id: "question-" + i, kind: "permission", toolCallId: "call-" + i, revision: 1,
+      title: "Fixture request", itemId: "item-" + i, options: [{ id: "allow", label: "Allow", effect: "allow" as const }],
+    });
+    const observe = (session: string) => {
+      for (let i = 0; i < 2; i++) {
+        peer.observe("studio-core", body([pane("service", "blocked", "claude", { session, asks: [ask(i)] })]));
+        clock.fireAll();
+      }
+    };
+    observe("dev");
+    expect(push.sent).toEqual([]);
+    observe("app");
+    expect(push.sent.filter((m) => m.type !== "clear").map((m) => m.titleCode)).toEqual(["ask.permission", "ask.flood"]);
+  });
+});
+
 // ── What a peer does with its own push stack ─────────────────────────────────
 
 describe("herdPushGate", () => {
@@ -344,7 +470,7 @@ describe("a peer's pane that carries asks", () => {
       push,
       mute: { isMuted: () => false },
       delayMs: 5_000,
-      isNotifiable: (s) => s === "blocked" || s === "done",
+      prefs: { isNotifiable: (s) => s === "blocked" || s === "done" },
       asks,
     });
     return { clock, push, peer, tick: (ms: number) => (now += ms) };

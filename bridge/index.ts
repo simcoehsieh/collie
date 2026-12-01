@@ -3049,7 +3049,7 @@ const peerNotifier =
         push,
         mute: snooze,
         delayMs: cfg.notifyDelayMs,
-        isNotifiable: (status) => notifyPrefs.isNotifiable(status),
+        prefs: notifyPrefs,
         individual: () => notifyPrefs.current().individual,
         asks: askPush,
       })

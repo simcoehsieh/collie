@@ -107,6 +107,8 @@ export const DEFAULT_NOTIFY_PREFS: NotifyPrefs = {
 /** The pane facts a rule is matched against — the slice of an `AgentView` that names it. */
 export interface PaneIdentity {
   paneId: string;
+  /** Present on a peer observation. A bare id from this bridge cannot identify a peer pane. */
+  host?: string;
   paneLabel?: string;
   tabLabel?: string;
   workspaceLabel?: string;
@@ -209,17 +211,19 @@ function notifyPrefSwitches(): NotifyPrefSwitch[] {
 
 /** The rule that applies to `pane`: an exact id match first, then the first label match. */
 export function ruleFor(rules: readonly PaneNotifyRule[], pane: PaneIdentity): PaneNotifyRule | null {
-  for (const rule of rules) if (rule.paneId !== undefined && rule.paneId === pane.paneId) return rule;
-  const haystack = [pane.paneLabel, pane.tabLabel, pane.workspaceLabel, pane.terminalTitle]
+  const names = [pane.paneLabel, pane.tabLabel, pane.workspaceLabel, pane.terminalTitle]
     .filter((s): s is string => typeof s === "string" && s !== "")
     .map((s) => s.toLowerCase());
-  if (haystack.length === 0) return null;
-  for (const rule of rules) {
-    if (rule.label === undefined) continue;
-    const needle = rule.label.toLowerCase();
-    if (haystack.some((h) => h.includes(needle))) return rule;
-  }
-  return null;
+  const matchesLabel = ({ label }: PaneNotifyRule): boolean => {
+    if (label === undefined) return false;
+    const needle = label.toLowerCase();
+    return names.some((name) => name.includes(needle));
+  };
+  // Phone-created rules store a raw id plus a stable label. On a peer, require that label as
+  // well before giving an id match priority: two multiplexers can both call a pane w1:p1.
+  return rules.find((rule) => rule.paneId === pane.paneId && (pane.host === undefined || matchesLabel(rule)))
+    ?? rules.find(matchesLabel)
+    ?? null;
 }
 
 export class NotifyPrefsStore {

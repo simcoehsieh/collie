@@ -116,7 +116,7 @@ const clock = (): NotifyClock<number> & { fire(): void } => {
 function memberPush(): string {
   const sent: PushMessage[] = [];
   const c = clock();
-  const peer = new PeerNotifier<number>({ clock: c, push: { send: (m) => void sent.push(m) }, mute: { isMuted: () => false }, delayMs: 5_000, isNotifiable: (s) => s === "blocked", individual: () => true });
+  const peer = new PeerNotifier<number>({ clock: c, push: { send: (m) => void sent.push(m) }, mute: { isMuted: () => false }, delayMs: 5_000, prefs: { isNotifiable: (s) => s === "blocked" }, individual: () => true });
   peer.observe(MEMBER, peerBody("working"));
   peer.observe(MEMBER, peerBody("blocked"));
   c.fire();

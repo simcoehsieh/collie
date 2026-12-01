@@ -6,10 +6,11 @@ import {
   type NotifyClock,
   type PushSender,
 } from "../notifications.ts";
+import type { NotifyPrefsStore } from "../notify-prefs.ts";
 import type { PushMessage } from "../push.ts";
 import { askFloodMessage, AskPush } from "../durable/ask-push.ts";
 import { DEFAULT_GUARD_SESSION } from "../durable/guard.ts";
-import type { AgentStatus, AgentView, CrewMode, PaneWire } from "../types.ts";
+import type { AgentStatus, CrewMode, PaneWire } from "../types.ts";
 import { realAgentPanes } from "../tricks/panes.ts";
 import type { PeerSnapshotBody } from "./merge.ts";
 import { crewHerdTagFor } from "./tags.ts";
@@ -92,7 +93,7 @@ export interface PeerNotifierDeps<H> {
   readonly mute: MuteGate;
   readonly delayMs: number;
   /** The LEAD's notify prefs, read live — same reason, same construction. */
-  readonly isNotifiable: (status: AgentStatus) => boolean;
+  readonly prefs: Pick<NotifyPrefsStore, "isNotifiable">;
   /** The LEAD's "one notification per agent" pref, read live. Absent: the per-host summary. */
   readonly individual?: () => boolean;
   /**
@@ -132,49 +133,55 @@ export class PeerNotifier<H = unknown> {
     // A member's trick sessions (M94 slice 03) are outside push: never blocked or done, and never a
     // transition here. A member of this build sends none (server.ts `forCrew`); one of an older dev build
     // may. Dropped once, so no path below can count one.
-    const body: PeerSnapshotBody = { ...peerBody, agents: [...realAgentPanes(peerBody.agents)] };
+    // The member id comes from the lead's sweep. Older members omit the session tag on a
+    // primary pane; use their own registry, the same fallback as the crew's merged snapshot.
+    const primary = (peerBody.sessions.find((s) => s.isPrimary) ?? peerBody.sessions[0])?.name ?? DEFAULT_GUARD_SESSION;
+    const agents = realAgentPanes(peerBody.agents);
+    const policyPane = (pane: PaneWire) => ({ ...pane, host, session: pane.session ?? primary });
     const entry = this.hosts.get(host) ?? this.create(host);
-    const diff = diffPeerAgents(entry.statuses, body.agents);
+    const diff = diffPeerAgents(entry.statuses, agents);
     entry.statuses = diff.statuses;
     const asks = this.deps.asks;
     for (const t of diff.transitions) {
       // A pane that carries asks as data does not push on its way into `blocked`: the guard below
       // decides that, once per ask (ADR 0100). Every other transition reaches the coordinator.
       if (asks !== undefined && AskPush.holds(t.pane, t.to)) continue;
-      // `PaneWire` is `AgentView` minus the server-only session fields, so it is exactly what the
-      // coordinator reads (agent, workspaceLabel, cwd, paneId) — no re-hydration, no second shape.
-      // SAFETY: `PaneWire` IS `AgentView` minus `agentSession` and `sessionAgent`, both server-only,
-      // and the coordinator reads only agent/workspaceLabel/cwd/paneId — every one of them present
-      // and typed on both.
-      entry.coordinator.onTransition(t.pane as AgentView, t.from, t.to);
+      entry.coordinator.onTransition(policyPane(t.pane), t.from, t.to);
     }
     for (const id of diff.removed) entry.coordinator.onRemove(id);
-    entry.coordinator.retractSeen(body.agents);
+    entry.coordinator.retractSeen(agents);
     // The ask guard runs HERE, on the lead, because the lead is the one that pushes for a peer's
     // panes (§5); the peer's own herd path is muted and runs no guard. A guarded push goes through
     // the coordinator with the cause `ask`, so it reads "Permission needed in <pane>" and nothing of
     // the ask itself. When the host's hourly breaker trips, one summary push, then silence.
     // One observation per session the member's panes are in (M55): each program on that machine is its
-    // own scope, so one program's asks never close another's. A pane with no session tag is `default`.
+    // own scope, so one program's asks never close another's.
     if (asks === undefined) return;
     // Every session the member listed is observed, an empty one too, so a program whose last pane went
     // away closes what it had open, as one observation of the whole host used to.
-    const bySession = new Map<string, PaneWire[]>([[DEFAULT_GUARD_SESSION, []], ...body.sessions.map((s): [string, PaneWire[]] => [s.name, []])]);
-    for (const pane of body.agents) {
+    const bySession = new Map<string, PaneWire[]>([[DEFAULT_GUARD_SESSION, []], ...peerBody.sessions.map((s): [string, PaneWire[]] => [s.name, []])]);
+    for (const pane of agents) {
       const session = pane.session ?? DEFAULT_GUARD_SESSION;
-      bySession.set(session, [...(bySession.get(session) ?? []), pane]);
+      const panes = bySession.get(session);
+      if (panes === undefined) bySession.set(session, [pane]);
+      else panes.push(pane);
     }
     for (const [session, panes] of bySession) {
       asks.observe(
         host,
         panes,
-        // SAFETY: as above, `PaneWire` IS `AgentView` minus the two server-only session fields.
-        (pane, text) => entry.coordinator.onTransition(pane as AgentView, pane.status, "blocked", "ask", text),
+        (pane, text) => entry.coordinator.onTransition(policyPane(pane), pane.status, "blocked", "ask", text),
         () => {
           const named = session === DEFAULT_GUARD_SESSION ? host : `${host} (${session})`;
-          if (!this.deps.mute.isMuted() && this.deps.isNotifiable("blocked")) this.deps.push.send(askFloodMessage(host, named, session));
+          // Untagged panes have always shared the default guard key and flood tag. Only
+          // the preference lookup needs the registry name of that member's primary session.
+          const policySession = panes.some((pane) => pane.session === undefined) ? primary : session;
+          if (!this.deps.mute.isMuted() && this.deps.prefs.isNotifiable("blocked", { host, session: policySession, paneId: "" })) {
+            this.deps.push.send(askFloodMessage(host, named, session));
+          }
         },
         session,
+        (pane) => this.deps.prefs.isNotifiable("blocked", policyPane(pane)),
       );
     }
   }
@@ -212,16 +219,14 @@ export class PeerNotifier<H = unknown> {
   }
 
   private create(host: string): HostEntry<H> {
-    // A peer's sweep reads its `/crew/v1/snapshot` with no `?session=`, i.e. its PRIMARY session
-    // (§5's "absent → primary"), and a merged pane carries no session of its own — so a host has
-    // exactly one slot today. When per-session sweeping lands, this is where the key grows.
+    // Each host keeps one notification slot. Session is part of the rule identity on its panes.
     const sink = makeNotifySink(this.deps.push, this.deps.mute, crewHerdTagFor(host, true, ""), { host });
     const entry = {
       coordinator: new NotificationCoordinator<H>(
         this.deps.clock,
         sink,
         this.deps.delayMs,
-        this.deps.isNotifiable,
+        (status, pane) => this.deps.prefs.isNotifiable(status, pane),
         this.deps.individual,
       ),
       statuses: new Map<string, AgentStatus>(),

@@ -66,11 +66,15 @@ export class AskPush {
     raise: (pane: P, text?: AskPushText) => void,
     flood?: () => void,
     session: string = DEFAULT_GUARD_SESSION,
+    allowsPush?: (pane: P) => boolean,
   ): void {
     const carrying: { pane: P; guarded: GuardPane }[] = [];
     for (const pane of panes) {
       if (!Array.isArray(pane.asks)) continue;
-      carrying.push({ pane, guarded: { paneId: pane.paneId, asks: keyableAsks(pane.asks) } });
+      carrying.push({
+        pane,
+        guarded: { paneId: pane.paneId, asks: keyableAsks(pane.asks), muted: allowsPush?.(pane) === false },
+      });
     }
     const observed = this.guard.observe(host, carrying.map((entry) => entry.guarded), this.now(), session);
     for (const { pane } of carrying) {

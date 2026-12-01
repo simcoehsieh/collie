@@ -92,6 +92,8 @@ export interface GuardAsk {
 export interface GuardPane<A extends GuardAsk = GuardAsk> {
   readonly paneId: string;
   readonly asks: readonly A[];
+  /** Remember muted asks as seen without spending this session's notification budget. */
+  readonly muted?: boolean;
 }
 
 /** One remembered tool call, keyed on `(host, session, toolCallId)`. */
@@ -116,7 +118,7 @@ export interface GuardEntry {
 export interface GuardVerdict<A extends GuardAsk = GuardAsk> {
   readonly ask: A;
   readonly decision: GuardDecision;
-  readonly why: "new" | "pane rate" | "host rate" | "hourly cap" | "known";
+  readonly why: "new" | "pane rate" | "host rate" | "hourly cap" | "known" | "muted";
 }
 
 /** What one observation decided, and the memory after it. */
@@ -204,6 +206,8 @@ export function decideAsks<A extends GuardAsk>(
       let pushedAt = known?.pushedAt;
       if (known !== undefined) {
         verdict = { ask, decision: "show-quiet", why: "known" };
+      } else if (pane.muted) {
+        verdict = { ask, decision: "show-quiet", why: "muted" };
       } else if (recentPushes(pane.paneId, MINUTE_MS) >= limits.pushPerPaneMinute) {
         verdict = { ask, decision: "show-quiet", why: "pane rate" };
       } else if (recentPushes(null, MINUTE_MS) >= limits.pushPerHostMinute) {

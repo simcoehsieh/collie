@@ -13,6 +13,8 @@ stays true).
 
 ## On top of 1.30.1
 
+- **Pane notification rules also apply to crew members.** A pane set to alert only when it needs input stays quiet when it finishes, including when a different machine reports the change.
+
 - **The desktop dashboard gives session names a wider column.** Long pane names wrap, workspace groups share a broad reading column, and Spaces and Usage sit beside them. Each device keeps its saved filters and folded sections.
 
 - **Codex panes can open their formatted conversation on Herdr Core.** Meow checks the terminal’s thread identity against its saved history. A fresh device opens readable conversations automatically and remembers a manual Terminal choice.
