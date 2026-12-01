@@ -49,7 +49,7 @@ export interface CodexPanePin {
 
 function threadTitle(raw: string): string | null {
   if (raw.length > 1024 || /\p{C}/u.test(raw)) return null;
-  const title = raw.trim().replace(/^[\u2800-\u28ff]\s+/u, "").replace(LEADING_STATUS_GLYPH, "").trim();
+  const title = raw.trim().replace(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+/u, "").replace(LEADING_STATUS_GLYPH, "").trim();
   const subject = title.split(" | ", 1)[0]?.trim() ?? "";
   if (!/[\p{L}\p{N}]/u.test(subject) || /^(?:codex(?: cli)?|openai codex|new (?:chat|thread)|ready|working|idle)$/iu.test(subject)) return null;
   return title;
@@ -73,8 +73,10 @@ export function nativeCodexPin(pane: MuxPane, foreground: WireForeground | null 
   const cwd = absoluteCwd(foreground.cwd, home);
   if (cwd === "" || cwd !== pane.cwd) return null;
   const title = threadTitle(pane.terminalTitle ?? "");
-  if (title === null || title === basename(cwd) || title === pane.spaceLabel) return null;
-  if (codexPaneTitleHash(title) !== labels["collie.codex.title"]) return null;
+  if (title === null) return null;
+  const subject = title.split(" | ", 1)[0]!.trim().toLowerCase();
+  if (subject === basename(cwd).toLowerCase() || subject === pane.spaceLabel.toLowerCase()) return null;
+  if (codexPaneTitleHash(pane.terminalTitle ?? "") !== labels["collie.codex.title"]) return null;
   return { ref: { kind: "id", value: session.toLowerCase() }, pid, started, cwd };
 }
 
