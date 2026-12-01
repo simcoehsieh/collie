@@ -473,6 +473,7 @@ export interface Config {
   accessTeam: string;
   /** Cloudflare Access application audience tag(s) (`COLLIE_ACCESS_AUD`). See {@link accessTeam}. */
   accessAud: string[];
+  accessReplacesPairing: boolean;
   /**
    * How much of each value's content the audit trail keeps — see {@link AuditContent} in audit.ts
    * for what `none` does and does not redact.
@@ -998,6 +999,7 @@ export function loadConfig(
     trustedUser: env.COLLIE_TRUSTED_USER ?? "",
     trustedUserOptional: envBool("COLLIE_TRUSTED_USER_OPTIONAL", false, env),
     accessTeam: (env.COLLIE_ACCESS_TEAM ?? "").trim(),
+    accessReplacesPairing: envBool("COLLIE_ACCESS_REPLACES_PAIRING", false, env),
     accessAud: envList("COLLIE_ACCESS_AUD", env),
     auditContent: envEnum("COLLIE_AUDIT_CONTENT", ["preview", "none"] as const, "preview", env),
     redact: envBool("COLLIE_REDACT", true, env),

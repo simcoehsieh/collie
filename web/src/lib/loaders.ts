@@ -1154,6 +1154,7 @@ export async function paneLoader({
 // list here.
 
 export interface DevicesData {
+  cloudflareAccess?: boolean;
   /** FORK: same as {@link HomeData.pending} — the last registry this page saw, shown while the
    * tap's own read is in flight. */
   pending?: boolean;
@@ -1212,6 +1213,10 @@ export async function devicesLoader({ request }: { request?: Request } = {}): Pr
       rememberPairingExpiry(res.devices.find((device) => device.current)?.expiresAt ?? null);
     }
     const data: DevicesData = { enforced: res.enforced, current: res.current, devices: res.devices, error: false };
+    if (res.cloudflareAccess) {
+      data.cloudflareAccess = true;
+      rememberPairingExpiry(null);
+    }
     lastDevices = data;
     return data;
   } catch (e) {

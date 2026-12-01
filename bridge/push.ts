@@ -32,6 +32,7 @@ export type PushSubscription = { endpoint: string; keys: { p256dh: string; auth:
  * extra field there is a wire change nobody asked for.
  */
 export interface StoredSubscription extends PushSubscription {
+  accessExpiresAt?: number;
   /** When this endpoint was FIRST seen. Preserved across a re-subscribe of the same endpoint —
    *  "since when has this device been subscribed" is the question it answers, not "when last". */
   createdAt?: string;
@@ -63,6 +64,7 @@ export interface StoredSubscription extends PushSubscription {
 
 /** What a registration knows about itself beyond the subscription — see {@link Push.addSubscription}. */
 export interface SubscriptionMeta {
+  accessExpiresAt?: number;
   /**
    * An endpoint this registration SUPERSEDES: the one the same device last registered with. A
    * service worker re-registration (a reinstall, a rejected push topic, a restart-triggered
@@ -146,6 +148,7 @@ function coerceStored(v: JsonValue | undefined): StoredSubscription | null {
     endpoint: o.endpoint,
     keys: { p256dh: keys.p256dh, auth: keys.auth },
   };
+  if (typeof o.accessExpiresAt === "number") row.accessExpiresAt = o.accessExpiresAt;
   if (typeof o.createdAt === "string") row.createdAt = o.createdAt;
   if (typeof o.userAgent === "string") row.userAgent = o.userAgent.slice(0, USER_AGENT_MAX);
   if (typeof o.device === "string" && o.device !== "") row.device = o.device;
@@ -622,7 +625,7 @@ export class Push {
   /** The file's stat when this instance last read or wrote it; a different one is someone else's write. */
   private diskStamp: string | null = null;
   /** Answers whether a pairing label no longer names a live device (revoked, expired). Unset: none is. */
-  private deviceGone: ((label: string) => boolean) | null = null;
+  private deviceGone: ((label: string, accessExpiresAt?: number) => boolean) | null = null;
   private writeSeq = 0;
 
   constructor(
@@ -691,6 +694,7 @@ export class Push {
     // re-registered by an older page, or by a request no device token resolved, goes back to
     // getting every push.
     if (meta.device !== undefined && meta.device !== "") row.device = meta.device;
+    if (meta.accessExpiresAt !== undefined) row.accessExpiresAt = meta.accessExpiresAt;
     if (meta.closesOwn === true && row.device !== undefined) row.closesOwn = true;
     if (meta.badges !== undefined) row.badges = meta.badges;
     this.subs.set(sub.endpoint, row);
@@ -1246,7 +1250,7 @@ export class Push {
    * FORK: who decides that a device's pairing is gone (server.ts, over the paired-device registry). A row
    * labelled with such a device is dropped before the next send, as `forgetDevice` drops it on a revoke.
    */
-  setDeviceCheck(gone: (label: string) => boolean): void {
+  setDeviceCheck(gone: (label: string, accessExpiresAt?: number) => boolean): void {
     this.deviceGone = gone;
   }
 
@@ -1269,9 +1273,13 @@ export class Push {
   private retireGoneDevices(): void {
     const gone = this.deviceGone;
     if (gone === null) return;
-    const labels = new Set<string>();
-    for (const row of this.subs.values()) if (row.device !== undefined && gone(row.device)) labels.add(row.device);
-    for (const label of labels) void this.forgetDevice(label);
+    let removed = false;
+    for (const row of this.subs.values()) {
+      if (row.device === undefined || !gone(row.device, row.accessExpiresAt)) continue;
+      this.drop(row.endpoint);
+      removed = true;
+    }
+    if (removed) void this.save();
   }
 
   /**

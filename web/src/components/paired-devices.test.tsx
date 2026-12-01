@@ -57,6 +57,10 @@ beforeEach(() => {
 });
 
 describe("PairedDevices — pairing", () => {
+  test("a verified Access session has no QR or pairing form on a fresh browser", () => {
+    const { container } = render(<PairedDevices data={{ ...UNPAIRED, cloudflareAccess: true }} />);
+    expect(container.childElementCount).toBe(0);
+  });
   test("a successful pair stores the token exactly once and revalidates", async () => {
     const user = userEvent.setup();
     let body: { code?: string; label?: string } | undefined;

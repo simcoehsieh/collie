@@ -282,6 +282,7 @@ function cfg(overrides: Partial<Config> = {}): Config {
     trustedUserOptional: false,
     accessTeam: "",
     accessAud: [],
+    accessReplacesPairing: false,
     auditContent: "preview",
     redact: true,
     sent: "on",

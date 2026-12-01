@@ -332,6 +332,25 @@ describe("accessExempt", () => {
 });
 
 describe("AccessGate", () => {
+  test("only a verified application token identifies its user on this request", async () => {
+    const { gate } = gateWith({ current: { keys: [A.jwk] } });
+    await gate.refresh();
+    const path = "/api/snapshot";
+    const request = tunnelReq(path, { [ACCESS_JWT_HEADER]: await good({ type: "app" }) });
+    expect(await gate.admit(request, path)).toBeNull();
+    expect(gate.verifiedUser(request)).toEqual({ email: "me@example.com", expiresAt: (NOW_S + 600) * 1000 });
+    expect(gate.verifiedUser(request.clone())).toBeNull();
+    const service = tunnelReq(path, { [ACCESS_JWT_HEADER]: await good({ type: "app", email: undefined }) });
+    expect(await gate.admit(service, path)).toBeNull();
+    expect(gate.verifiedUser(service)).toBeNull();
+    const wrong = tunnelReq(path, { [ACCESS_JWT_HEADER]: await good({ type: "app", aud: "another-app" }) });
+    expect((await gate.admit(wrong, path))?.status).toBe(401);
+    expect(gate.verifiedUser(wrong)).toBeNull();
+    const local = new Request("http://localhost/api/snapshot", { headers: { host: "localhost" } });
+    expect(await gate.admit(local, path)).toBeNull();
+    expect(gate.verifiedUser(local)).toBeNull();
+  });
+
   test("off when neither setting is present", () => {
     expect(createAccessGate({ accessTeam: "", accessAud: [] })).toBeNull();
     expect(createAccessGate({ accessTeam: "  ", accessAud: [" "] })).toBeNull();

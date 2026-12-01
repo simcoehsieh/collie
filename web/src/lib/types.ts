@@ -605,6 +605,7 @@ export type MuxFault = "token-refused";
  * snapshot only when the feature is enabled on the bridge; absent = not enforced.
  */
 export interface DeviceAuth {
+  cloudflareAccess?: boolean;
   /** Whether per-device authorisation is enforced at all. */
   enforced: boolean;
   /** The opaque device identifier from the trusted header, or null if absent / feature off. */
@@ -643,6 +644,7 @@ export interface PairedDeviceWire {
 
 /** The body of `GET /api/devices` and `POST /api/devices/revoke`. */
 export interface DevicesResponse {
+  cloudflareAccess?: boolean;
   /**
    * Whether a bearer token is required for writes. Not a setting — it is simply "at least one device
    * is paired", so pairing nobody leaves Collie exactly as it was.

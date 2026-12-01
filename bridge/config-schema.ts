@@ -568,6 +568,15 @@ export const CONFIG_SETTINGS: readonly ConfigSetting[] = [
     configField: "accessAud",
   },
   {
+    key: "access_replaces_pairing",
+    env: "COLLIE_ACCESS_REPLACES_PAIRING",
+    section: "access",
+    kind: "bool",
+    default: false,
+    doc: "Accept a signed Cloudflare Access login for a listed email in place of manual device pairing. Needs access_team, access_aud and device_allowlist.",
+    configField: "accessReplacesPairing",
+  },
+  {
     key: "device_header",
     env: "COLLIE_DEVICE_HEADER",
     section: "access",

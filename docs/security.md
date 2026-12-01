@@ -21,7 +21,15 @@ Since 1.18.0 this is the credential for every request, reads included, not for w
 bin/collie pair
 ```
 
-Pairing is always on, and reads need the pairing token as well as writes. Until a device is
+In the Meow fork, a host can select Cloudflare Access sign-in for its public site. Set
+`COLLIE_ACCESS_REPLACES_PAIRING=1`, `COLLIE_ACCESS_TEAM`, `COLLIE_ACCESS_AUD` and
+`COLLIE_DEVICE_ALLOWLIST` (the allowed email addresses), then restart the bridge. Each browser
+request needs a signed application token naming an allowed email. New browsers open directly after
+Access login. Previously paired browsers keep their device labels. Revoke public access through
+Cloudflare Access. Set the switch to `0` and restart to require pairing again. The local CLI and
+crew use their existing credentials.
+
+With the default settings, pairing is always on, and reads need the pairing token as well as writes. Until a device is
 paired, Collie answers every phone and browser with `403 device not paired`. Open Collie on the
 phone first, in the home screen app, because that app keeps its own storage, separate from Safari.
 Then run `collie pair` on the host. The steps are in

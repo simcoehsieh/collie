@@ -949,6 +949,7 @@ export type SessionEntry = SessionSummary | (SessionSummary & SessionCard);
  * bridge (or a response from before the feature existed) simply reads as "not enforced".
  */
 export interface DeviceAuth {
+  cloudflareAccess?: boolean;
   /** Whether per-device authorisation is enforced at all (COLLIE_DEVICE_HEADER is set). */
   enforced: boolean;
   /** The opaque device identifier from the trusted header, or null if absent / feature off. */

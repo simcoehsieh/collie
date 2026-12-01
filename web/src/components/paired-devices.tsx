@@ -90,6 +90,7 @@ export function PairedDevices({ data }: { data: DevicesData }) {
   // answer until the bridge replies, never an empty registry read as "nothing is paired".
   // A read the bridge or its proxy REFUSED (`data.denied`) is the exception: it is a refusal, and the
   // way out of a refusal is the pair form, so an unpaired browser keeps it there.
+  if (data.cloudflareAccess) return null;
   const unpaired = data.denied
     ? !token || refused
     : !data.error && (!token || refused || (data.enforced && data.current === null));

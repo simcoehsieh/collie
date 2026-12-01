@@ -64,6 +64,28 @@ function config(overrides: Partial<Config> = {}): Config {
   return { ...loadConfig({ HOME: "/tmp/collie-front-gate-home" }), ...overrides };
 }
 
+test("Access identity permits unpaired reads and same-origin writes only on the verified request", () => {
+  const cfg = config({ publicHosts: ["meow.example.com"] });
+  const origin = "https://meow.example.com";
+  const makeRequest = (path: string, method = "GET", headers: Record<string, string> = {}) =>
+    new Request(origin + path, { method, headers: { host: "meow.example.com", ...headers } });
+  const read = makeRequest("/api/snapshot");
+  const write = makeRequest("/api/send", "POST", { origin });
+  const noOrigin = makeRequest("/api/send", "POST");
+  const other = makeRequest("/api/send", "POST", { origin: "https://other.example" });
+  const enroll = makeRequest("/api/pair", "POST", { origin });
+  const verified = new Set([read, write, noOrigin, other, enroll]);
+  const gate = { resolve: () => null, accessEmail: (req: Request) => verified.has(req) ? "owner@example.com" : null };
+  const front = (req: Request) => apiFrontGate(req, new URL(req.url).pathname, cfg, gate);
+  expect(front(read)).toBeNull();
+  expect(front(write)).toBeNull();
+  expect(guard(write, cfg, "write", gate)).toBeNull();
+  expect(front(read.clone())?.status).toBe(403);
+  expect(front(noOrigin)?.status).toBe(403);
+  expect(front(other)?.status).toBe(403);
+  expect(front(enroll)?.status).toBe(403);
+});
+
 /** A real store over a real state dir: one paired device, or an empty registry (no file at all). */
 async function storeWith(paired: boolean): Promise<{ store: PairingStore; dir: string }> {
   const dir = await stateDir();

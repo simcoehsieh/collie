@@ -31,7 +31,7 @@ export function ConnectionInfo({
 }) {
   useLocale();
   const { token, refused } = usePairing();
-  const paired = token !== null && !refused;
+  const paired = device?.cloudflareAccess === true || (token !== null && !refused);
   const b = bridgeLabel(bridge, paired);
   // Pairing is always on (ADR 0086), so "is this device paired" is part of its access. No token, or a
   // refusal latched since the last proof, is the answer here: an unpaired phone gets no snapshot, and

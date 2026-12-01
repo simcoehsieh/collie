@@ -107,11 +107,22 @@ describe("a device's pairing ending retires its push subscriptions", () => {
     expect(await fileEndpoints(cfg.stateDir)).toEqual(["https://keep.invalid/x"]);
   });
 
+  test("two Access browsers for one account can have different session expiries", async () => {
+    const cfg = await tempCfg();
+    const { push, sent } = bridge(cfg);
+    const device = "Cloudflare Access · reader@example.com";
+    await push.addSubscription(sub("https://old.invalid/x"), { device, accessExpiresAt: 100 });
+    await push.addSubscription(sub("https://active.invalid/x"), { device, accessExpiresAt: 300 });
+    push.setDeviceCheck((_label, expiresAt) => expiresAt !== undefined && expiresAt <= 200);
+    await push.notify("hi", "there");
+    expect(sent).toEqual(["https://active.invalid/x"]);
+  });
+
   test("the server drops a device's rows when its pairing goes, and asks the registry before a send", async () => {
     // server.ts is wired in a closure no test can reach without a whole bridge; read the wiring off it.
     const src = await readFile(join(import.meta.dir, "server.ts"), "utf8");
     const forget = src.slice(src.indexOf("const forgetDevice = async"), src.indexOf("const forgetDevice = async") + 900);
     expect(forget).toContain("await push.forgetDevice(label);");
-    expect(src).toContain("push.setDeviceCheck((label) => {");
+    expect(src).toContain("push.setDeviceCheck((label, accessExpiresAt) => {");
   });
 });

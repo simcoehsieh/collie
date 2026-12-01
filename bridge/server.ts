@@ -4,7 +4,7 @@ import { mkdir, realpath } from "node:fs/promises";
 import { isIP } from "node:net";
 import { homedir, hostname, networkInterfaces } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, normalize, sep } from "node:path";
-import { createAccessGate, DOOR_PRESETS, FORWARDING_HEADERS } from "./access-jwt.ts";
+import { accessExempt, createAccessGate, DOOR_PRESETS, FORWARDING_HEADERS } from "./access-jwt.ts";
 import type { Accounts } from "./accounts-routes.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
 import { asJsonBoolean, asJsonNumber, asJsonObject, asJsonString, parseJsonObject } from "../web/src/lib/json.ts";
@@ -1863,6 +1863,12 @@ export function startServer(opts: {
     pairing === undefined
       ? undefined
       : browserPairingGate(pairing, localCredential, (req) => server.requestIP(req)?.address, cfg.host);
+  if (pairingGate && cfg.accessReplacesPairing) {
+    pairingGate.accessEmail = (req) => {
+      const email = accessGate?.verifiedUser(req)?.email;
+      return email && cfg.deviceAllowlist.includes(email) ? email : null;
+    };
+  }
   const folders = opts.folders;
   const worktreeReceipts = opts.worktreeReceipts ?? memoryWorktreeReceipts();
   const worktreeBases = opts.worktreeBases ?? memoryWorktreeBases();
@@ -1950,7 +1956,11 @@ export function startServer(opts: {
   const pairedLabels = (): Set<string> | null => {
     if (pairing === undefined) return null;
     try {
-      return new Set(pairing.registry().devices.map((d) => d.label));
+      const labels = new Set(pairing.registry().devices.map((d) => d.label));
+      if (cfg.accessReplacesPairing) {
+        for (const email of cfg.deviceAllowlist) labels.add(accessLabel(email));
+      }
+      return labels;
     } catch {
       return null;
     }
@@ -2005,10 +2015,13 @@ export function startServer(opts: {
   // has not looked at yet) is caught at the next send: a row whose device the registry no longer
   // admits is dropped before it is sent to. An unreadable registry drops nothing.
   if (pairing !== undefined) {
-    const registry = pairing;
-    push.setDeviceCheck((label) => {
+    push.setDeviceCheck((label, accessExpiresAt) => {
+      if (accessExpiresAt !== undefined) {
+        return !cfg.accessReplacesPairing || accessExpiresAt <= Date.now() ||
+          !cfg.deviceAllowlist.some((email) => accessLabel(email) === label);
+      }
       try {
-        const device = registry.registry().devices.find((d) => d.label === label);
+        const device = pairing.registry().devices.find((d) => d.label === label);
         return device === undefined || isExpired(device, Date.now());
       } catch {
         return false;
@@ -3635,6 +3648,9 @@ export function startServer(opts: {
 
   // Cloudflare Access, verified rather than assumed (#341, ADR 0081). Null unless configured.
   const accessGate = createAccessGate(cfg);
+  if (cfg.accessReplacesPairing && (!accessGate?.configured || !cfg.deviceAllowlist.length)) {
+    throw new Error("Access sign-in requires a valid Access team, audience and device allowlist");
+  }
   accessGate?.start();
 
   // Ten attempts per source address per minute on POST /api/pair, in memory (bridge/pair-limit.ts).
@@ -3713,6 +3729,9 @@ export function startServer(opts: {
       if (accessGate) {
         const denied = await accessGate.admit(req, pathname);
         if (denied) return denied;
+        if (cfg.accessReplacesPairing && !accessExempt(req, pathname) && !pairingGate?.accessEmail?.(req)) {
+          return text("Cloudflare Access account not allowed", 403);
+        }
       }
 
       // A DEPOSED collie serves one page and fails its health check (§18.12). It sits AFTER the
@@ -3722,6 +3741,9 @@ export function startServer(opts: {
       // deposed collie has none.
       const deposedAnswer = opts.deposed?.(req, url);
       if (deposedAnswer) return secure(deposedAnswer);
+      if (pathname === "/pair/approve" && pairingGate?.accessEmail?.(req)) {
+        return secure(new Response(null, { status: 303, headers: { location: cfg.basePath, "cache-control": "no-store" } }));
+      }
 
       // ── The health check (M15/04) ────────────────────────────────────────
       // `GET /api/health`: is this collie up, and WHICH BUILD is answering? The detached updater
@@ -3966,7 +3988,8 @@ export function startServer(opts: {
         const rt = registry.get(sessionName);
         if (!rt) return unknownSession();
         rt.engine.noteAttention();
-        return eventStream(readsFor(rt), hubFor(rt), cfg, url, req);
+        return eventStream(readsFor(rt), hubFor(rt), cfg, url, req,
+          cfg.accessReplacesPairing ? accessGate?.verifiedUser(req)?.expiresAt : undefined);
       }
 
       // ── Surface shadow mode's debug route (M56 spec 04) ──────────────────
@@ -4757,10 +4780,14 @@ export function startServer(opts: {
         // mint a fresh subscription instead of re-registering the dead one — web/src/lib/push.ts.
         // The device comes from the bearer token, never from the body: it is what joins this row
         // to the same device's polls (bridge/push.ts § the three rules), and a body could name any.
+        const label = pairedLabel(req, pairingGate);
+        const accessUser = accessGate?.verifiedUser(req);
+        const accessExpiresAt = accessUser && label === accessLabel(accessUser.email) ? accessUser.expiresAt : undefined;
         const ack = await push.addSubscription(body, {
           replaces: supersededEndpoint(body),
           userAgent: req.headers.get("user-agent") ?? undefined,
-          device: pairedLabel(req, pairingGate) ?? undefined,
+          device: label ?? undefined,
+          accessExpiresAt,
           closesOwn: asJsonRecord(body)?.closesOwn === true,
           badges: subscribeBadges(body),
         });
@@ -5695,6 +5722,9 @@ export function startServer(opts: {
         // `enforced` is always true now and stays on the wire for older phones.
         const denied = guard(req, cfg, "read", pairingGate);
         if (denied) return denied;
+        if (pairingGate?.accessEmail?.(req)) {
+          return json({ enforced: false, cloudflareAccess: true, current: null, currentExpired: false, devices: [] }, req.headers.get("accept-encoding"));
+        }
         const token = bearerToken(req.headers);
         let body: DevicesResponseBody;
         try {
@@ -6192,7 +6222,7 @@ async function readPaneCached(
  * `x-accel-buffering: no` for the nginx family, and `text/event-stream` which Cloudflare passes
  * through unbuffered.
  */
-function eventStream(reads: PaneReads, hub: EventHub, cfg: Config, url: URL, req: Request): Response {
+function eventStream(reads: PaneReads, hub: EventHub, cfg: Config, url: URL, req: Request, accessExpiresAt?: number): Response {
   const paneIds = watchedPanes(url);
   const linesParam = Number.parseInt(url.searchParams.get("lines") ?? "", 10);
   const lines =
@@ -6219,6 +6249,7 @@ function eventStream(reads: PaneReads, hub: EventHub, cfg: Config, url: URL, req
         if (!open) return;
         open = false;
         clearInterval(ping);
+        clearTimeout(accessTimer);
         unsubscribe();
         release();
         req.signal.removeEventListener("abort", close);
@@ -6228,6 +6259,9 @@ function eventStream(reads: PaneReads, hub: EventHub, cfg: Config, url: URL, req
           /* already closed by the peer */
         }
       };
+      // Reconnect through Access periodically and at the signed session expiry.
+      const accessTimer = accessExpiresAt === undefined ? undefined :
+        setTimeout(close, Math.max(0, Math.min(300_000, accessExpiresAt - Date.now())));
       cleanup = close;
       req.signal.addEventListener("abort", close, { once: true });
       send("retry: 3000\n\n");
@@ -10967,7 +11001,7 @@ export function guard(
     // reaches is `apiFrontGate`'s question: only the routes in LOCAL_KEY_ROUTES (bridge/local-key.ts).
     if (level === "read" && pairing.local?.(token, req) === true) return null;
     try {
-      if (pairing.resolve(token) === null) {
+      if (!pairing.accessEmail?.(req) && pairing.resolve(token) === null) {
         return pairingRefusal(pairing.expired?.(token) === true ? "device expired" : "device not paired");
       }
     } catch {
@@ -11157,6 +11191,10 @@ export const OPEN_API_PATTERNS: readonly { readonly pattern: RegExp; readonly me
   { pattern: PAIR_REQUEST_ROUTE, methods: ["GET", "DELETE"] },
 ];
 
+function isPairingManagementPath(pathname: string): boolean {
+  return pathname === "/api/pair" || pathname.startsWith("/api/pair/") || pathname === "/api/devices/revoke";
+}
+
 /** Whether this method and path are one of {@link OPEN_API_ROUTES} (exact path, exact method) or {@link OPEN_API_PATTERNS}. */
 export function isOpenApiRoute(pathname: string, method: string): boolean {
   return (
@@ -11186,6 +11224,19 @@ export function apiFrontGate(
   pairing?: PairingGate,
 ): Response | null {
   if (!pathname.startsWith("/api/")) return null;
+  if (pairing?.accessEmail?.(req)) {
+    if (isPairingManagementPath(pathname)) {
+      return text("pairing is managed by Cloudflare Access", 403);
+    }
+    // Access sessions ride a browser cookie. Enforce Origin on every unsafe method, including
+    // routes normally classified as reads, before dispatch or crew forwarding.
+    if (req.headers.get("sec-fetch-site") === "cross-site") return text("cross-site request rejected", 403);
+    if (!SAFE_METHOD.test(req.method)) {
+      if (!req.headers.get("origin")) return text("origin required", 403);
+      const access = checkAccess(req, cfg, "write");
+      if (!access.ok) return text(access.reason, 403);
+    }
+  }
   if (isOpenApiRoute(pathname, req.method)) return null;
   const denied = guard(req, cfg, "read", pairing);
   if (denied) return denied;
@@ -11201,6 +11252,10 @@ export function localKeyRefusal(): Response {
   return jsonError(apiError("local.no_text"), 403, null);
 }
 
+function accessLabel(email: string): string {
+  return `Cloudflare Access · ${email}`;
+}
+
 /**
  * The bridge's dependency on {@link PairingStore}, structurally: the synchronous questions asked on
  * the request path. Named here rather than importing the class so the gate wiring below states
@@ -11210,6 +11265,7 @@ export function localKeyRefusal(): Response {
  * is a gate that is enforced. Only a server built without a store at all (a unit test's) skips it.
  */
 export interface PairingGate {
+  accessEmail?(req: Request): string | null;
   /**
    * The device this token belongs to, or null. An expired token resolves to null. THROWS when the
    * registry cannot be read ({@link PairingStore.resolve}); the gate answers 503, never "not paired".
@@ -11245,6 +11301,10 @@ export function requestDevice(req: Request, cfg: Config, pairing?: PairingGate):
   const token = bearerToken(req.headers);
   // The host's CLI reads under the synthetic label `local`, and is never authorised to write.
   if (pairing.local?.(token, req) === true) return { enforced: true, device: LOCAL_LABEL, authorized: false };
+  const accessEmail = pairing.accessEmail?.(req);
+  if (accessEmail) {
+    return { ...header, enforced: true, cloudflareAccess: true, device: pairedLabel(req, pairing) };
+  }
   let paired: { label: string } | null;
   try {
     paired = pairing.resolve(token);
@@ -11281,11 +11341,16 @@ export function pairedLabel(req: Request, pairing?: PairingGate): string | null 
   if (pairing === undefined) return null;
   const token = bearerToken(req.headers);
   if (pairing.local?.(token, req) === true) return null;
-  try {
-    return pairing.resolve(token)?.label ?? null;
-  } catch {
-    return null;
+  if (token !== null) {
+    try {
+      const paired = pairing.resolve(token);
+      if (paired) return paired.label;
+    } catch {
+      // A verified Access login still identifies this request during a registry read failure.
+    }
   }
+  const email = pairing.accessEmail?.(req);
+  return email ? accessLabel(email) : null;
 }
 
 /**

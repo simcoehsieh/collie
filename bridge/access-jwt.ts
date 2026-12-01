@@ -190,7 +190,7 @@ function b64urlJson(s: string): JsonObject | null {
 
 /** Why a token failed, for the log and the tests. Never sent to the client in detail. */
 export type TokenVerdict =
-  | { ok: true }
+  | { ok: true; identity?: { email: string; expiresAt: number } }
   | { ok: false; reason: "malformed" | "alg" | "unknown-kid" | "signature" | "iss" | "aud" | "exp" | "nbf" };
 
 /** Read at most `max` bytes of a body as text, or throw. A lying Content-Length changes nothing. */
@@ -263,6 +263,9 @@ export async function verifyAccessToken(
   if (payload.nbf !== undefined && (typeof payload.nbf !== "number" || payload.nbf - SKEW_S > expect.nowS)) {
     return { ok: false, reason: "nbf" };
   }
+  if (typeof payload.email === "string" && payload.email && payload.type === "app") {
+    return { ok: true, identity: { email: payload.email, expiresAt: payload.exp * 1000 } };
+  }
   return { ok: true };
 }
 
@@ -317,6 +320,13 @@ function refuse(status: 401 | 403 | 503, body: string): Response {
  * null when the operator did not ask for it.
  */
 export class AccessGate {
+  private readonly users = new WeakMap<Request, { email: string; expiresAt: number }>();
+
+  /** Signed application identities only. Health and local exemptions never populate this map. */
+  verifiedUser(req: Request) {
+    return this.users.get(req) ?? null;
+  }
+
   private keys = new Map<string, CryptoKey>();
   private loadedOnce = false;
   private lastFetchMs = Number.NEGATIVE_INFINITY;
@@ -425,6 +435,7 @@ export class AccessGate {
 
   /** Admit or refuse one request. Null admits. */
   async admit(req: Request, pathname: string): Promise<AccessDecision> {
+    this.users.delete(req);
     if (accessExempt(req, pathname, this.preset)) return null;
     if (!this.configured) return refuse(503, "access gate misconfigured");
     if (!this.loadedOnce) {
@@ -445,7 +456,9 @@ export class AccessGate {
       await this.refresh();
       verdict = await verifyAccessToken(token, this.keys, expect, this.preset);
     }
-    return verdict.ok ? null : refuse(401, "access token rejected");
+    if (!verdict.ok) return refuse(401, "access token rejected");
+    if (verdict.identity && verdict.identity.expiresAt > this.nowMs()) this.users.set(req, verdict.identity);
+    return null;
   }
 }
 
