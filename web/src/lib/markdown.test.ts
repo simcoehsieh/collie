@@ -411,6 +411,22 @@ describe("parseMarkdown", () => {
       });
     });
 
+    it("keeps a table as copyable source when its padded cells would exceed the document budget", () => {
+      const headings = Array.from({ length: 16 }, (_, i) => `Week ${i + 1}`).join(" | ");
+      const divider = Array(16).fill("---").join(" | ");
+      // A regular planning sheet with 16 columns and 256 rows occupies exactly 4096 cells.
+      const first = [headings, divider, ...Array(255).fill("| Planned |")].join("\n");
+      const extra = "| Owner |\n| --- |\n| Team |";
+      const blocks = parseMarkdown(first + "\n\n" + extra);
+      expect(blocks[0]?.kind).toBe("table");
+      expect(blocks[1]).toEqual({ kind: "code", lang: "", text: extra });
+
+      const oversize = first + "\n| Done |";
+      const [literal, next] = parseMarkdown(oversize + "\n\n" + extra);
+      expect(literal).toEqual({ kind: "code", lang: "", text: oversize });
+      expect(next?.kind).toBe("table");
+    });
+
     it("treats an escaped pipe as a cell character, not a column break", () => {
       const src = ["| a | b |", "| --- | --- |", "| x \\| y | z |"].join("\n");
       const [table] = parseMarkdown(src);

@@ -215,10 +215,14 @@ export interface ImageBudget {
 /** The most images one document asks the screen to draw, when it asks for any (ADR 0090). */
 export const MAX_DOCUMENT_IMAGES = 20;
 
-/** What every inline parse of one document shares: its definitions, and its image budget if any. */
+// Count rendered cells, including empty cells that a ragged table would need to add.
+const MAX_DOCUMENT_TABLE_CELLS = 4096;
+
+/** Limits are shared by every block, including tables and images inside quotes. */
 interface DocContext {
   defs: RefDefs;
   images?: ImageBudget;
+  tableCellsLeft: number;
   /** Read `$…$`, `\(…\)`, `$$…$$` and `\[…\]` as math. Off, the parse is the one before math existed. */
   math?: boolean;
 }
@@ -574,7 +578,7 @@ export function parseMarkdown(source: string, opts: { images?: boolean; math?: b
   const lines = source.split("\n");
   const math = opts.math === true;
   const defs = collectRefDefs(lines, math);
-  const doc: DocContext = { defs, math };
+  const doc: DocContext = { defs, math, tableCellsLeft: MAX_DOCUMENT_TABLE_CELLS };
   if (opts.images === true) doc.images = { left: MAX_DOCUMENT_IMAGES };
   return parseBlocks(lines, doc, 0);
 }
@@ -682,19 +686,24 @@ function parseBlocks(lines: readonly string[], doc: DocContext, depth: number): 
     // read as either, and a table is the only one that needs to look ahead.
     if (startsTable(line, lines[i + 1], math)) {
       const start = i;
-      const header = splitRow(line, math).map((cell) => parseBounded(cell, [line], doc));
-      // Widths already match — `startsTable` refused the row otherwise — so the columns line up
-      // without padding either side.
-      const align = parseAlign(lines[i + 1]!);
       i += 2;
-      const rows: MdSpan[][][] = [];
-      // The body runs until a blank line or anything that isn't a pipe row — a table that bumps
-      // into a heading or a fence ends there rather than swallowing it.
+      // Find the full source extent before parsing or padding any cells.
       while (i < lines.length && lines[i]!.trim() !== "" && lines[i]!.includes("|") && displayAt(i) === null) {
-        rows.push(fitRow(lines[i]!, header.length, doc));
         i++;
       }
-      blocks.push({ kind: "table", source: lines.slice(start, i).join("\n"), align, header, rows });
+      const source = lines.slice(start, i).join("\n");
+      const headings = splitRow(line, math);
+      const cells = headings.length * (i - start - 1); // Include the header, exclude the delimiter.
+      if (cells > doc.tableCellsLeft) {
+        blocks.push({ kind: "code", lang: "", text: source });
+        continue;
+      }
+      doc.tableCellsLeft -= cells;
+      const align = parseAlign(lines[start + 1]!);
+      const header = headings.map((cell) => parseBounded(cell, [line], doc));
+      const rows: MdSpan[][][] = [];
+      for (let row = start + 2; row < i; row++) rows.push(fitRow(lines[row]!, header.length, doc));
+      blocks.push({ kind: "table", source, align, header, rows });
       continue;
     }
 

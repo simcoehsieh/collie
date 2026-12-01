@@ -13,7 +13,7 @@ stays true).
 
 ## On top of 1.30.1
 
-- **Chat draws diagrams and colours code in replies.** Mermaid flowcharts, pies and categorical bar and line charts open as pictures with their source and copy control. Code shows its language and highlights changes. Tables align numeric columns and pan independently on a phone. In Chat and terminal settings, each device can open new agent panes on their formatted transcript.
+- **Chat draws diagrams and colours code in replies.** Mermaid flowcharts, pies and categorical bar and line charts open as pictures with their source and copy control. Code shows its language and highlights changes. Tables align numeric columns and pan independently on a phone. Very large tables keep their searchable, copyable source. In Chat and terminal settings, each device can open new agent panes on their formatted transcript.
 
 - **A single desktop pane fills the workspace.** Opening another pane beside it splits the space. The width control remembers a manual choice.
 

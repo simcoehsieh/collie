@@ -1,8 +1,9 @@
-import { createContext, lazy, Suspense, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 
 import { useFileLinks, type FileLinkTarget } from "@/components/file-links";
 import { CopyableBlock } from "@/components/ui/copyable-block";
 import { ReplyCode } from "@/components/reply-code";
+import { ReplyFigure } from "@/components/reply-figure";
 import { ReplyTable } from "@/components/reply-table";
 import { MathText } from "@/components/math-text";
 import { WalkyIdChip, WalkyIds } from "@/components/walky-id-chip";
@@ -30,15 +31,14 @@ import "./reply-prose.css";
 // The active find query, threaded via context rather than a prop drilled through every nested span —
 // highlighting is a cross-cutting display concern, and the AST walk is already recursive.
 const QueryContext = createContext("");
-const ReplyFigure = lazy(() => import("./reply-figure").then((m) => ({ default: m.ReplyFigure })));
-
 function FencedBlock({ text, lang, className }: { text: string; lang: string; className: string }) {
   const query = useContext(QueryContext);
-  const code = <ReplyCode text={text} lang={lang} query={query} className={className} />;
   // Find includes Mermaid syntax and IDs which need not appear in the picture.
   const needle = query.trim().toLowerCase();
-  if (lang.toLowerCase() !== "mermaid" || (needle && text.toLowerCase().includes(needle))) return code;
-  return <Suspense fallback={code}><ReplyFigure text={text} lang={lang} className={className} /></Suspense>;
+  if (lang.toLowerCase() === "mermaid" && !(needle && text.toLowerCase().includes(needle))) {
+    return <ReplyFigure text={text} lang={lang} className={className} />;
+  }
+  return <ReplyCode text={text} lang={lang} query={query} className={className} />;
 }
 
 // A find hit, as text or as a whole formula. One class string for both, on the theme token `--find`
