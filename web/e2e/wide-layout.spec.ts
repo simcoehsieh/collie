@@ -111,10 +111,19 @@ test("upgrading a saved single half-width desktop pane opens it at full width", 
   const pane = fixtureSnapshot.agents[0];
   const places = { scope: {}, sessions: fixtureSnapshot.sessions };
   await page.addInitScript(({ space, col }) => {
-    localStorage.setItem("collie:wide-layout:v1", JSON.stringify({ [space]: { cols: [{ key: col, preset: "half" }], focus: col } }));
+    const storageKey = "collie:wide-layout:v1";
+    if (localStorage.getItem(storageKey) === null) {
+      localStorage.setItem(storageKey, JSON.stringify({ [space]: { cols: [{ key: col, preset: "half" }], focus: col } }));
+    }
   }, { space: spaceKeyOf(pane, places), col: columnKeyOf(pane, places) });
   await page.goto("/pane/w1:p1");
   await expectFullDesktopPane(page);
+  // A width chosen after the upgrade is an explicit preference, including the old half width.
+  const width = page.locator('section[data-col-key]').getByRole("button", { name: /^Width / });
+  await width.click();
+  await expect(width).toHaveText(en["wide.width.half"]);
+  await page.reload();
+  await expect(width).toHaveText(en["wide.width.half"]);
 });
 
 // THE BELT UNDER A MOUSE WHEEL. The Belt is a sideways scroller with no scrollbar, and a wheel turns vertically,
