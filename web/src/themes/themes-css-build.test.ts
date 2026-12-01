@@ -19,8 +19,14 @@ const assets = resolve(web, "dist/assets");
 const built = existsSync(assets);
 
 function builtCss(): string {
+  // The running fork retains hashed assets for already-open PWAs. Only sheets linked by this
+  // build's entry document participate in its cascade.
+  const html = readFileSync(resolve(web, "dist/index.html"), "utf8");
+  const entry = new DOMParser().parseFromString(html, "text/html");
+  const linked = new Set(Array.from(entry.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"][href]'),
+    (link) => new URL(link.getAttribute("href")!, "https://build.invalid/").pathname));
   const sheets = readdirSync(assets)
-    .filter((name) => name.endsWith(".css"))
+    .filter((name) => name.endsWith(".css") && linked.has(`/assets/${name}`))
     .map((name) => readFileSync(resolve(assets, name), "utf8"))
     .filter((text) => text.includes("--background:"));
   expect(sheets).toHaveLength(1);
