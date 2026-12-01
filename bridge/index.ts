@@ -256,6 +256,7 @@ import { bootSources, ENV_SOURCE_NAME, planPrograms, PROGRAMS_OFF_LOG, programsO
 import { Snooze } from "./snooze.ts";
 import { StateEngine } from "./state-engine.ts";
 import { showSpacesSet, withSpaceFilter } from "./space-filter-mux.ts";
+import { HerdrCoreMux } from "./mux/herdr-core/adapter.ts";
 import { SubagentTracker } from "./subagents.ts";
 import { TodoTracker } from "./todos.ts";
 import { diskUsageFiles, usageDir, UsageTracker } from "./usage.ts";
@@ -2028,7 +2029,11 @@ const makeSession: SessionFactory = (name, endpoint, isPrimary) => {
     withRepoFacts(withWorktreeCapability(withBeaconsIfBlind(built.adapter, target), { git: worktreeGit }), { facts: (folder) => repoFactsOf(folder, nodeGitHeadDisk, homedir()) }),
     shownSpaces,
   );
+  const core = built.adapter instanceof HerdrCoreMux ? built.adapter : undefined;
+  const codexSource = journals === null ? undefined : adapterFor(journals, "codex")?.source;
+  const liveness = procBeaconLiveness();
   const engine = new StateEngine(herdr, cfg.pollMs, {
+    sessionFor: core === undefined || codexSource === undefined ? undefined : (pane) => core.codexSession(pane, codexSource, liveness),
     argvNames: museNames === undefined ? {} : { [ARGV_NAMED_AGENT]: museNames },
     titles: sessionTitles === null ? undefined : (pane) => sessionTitles.forPane(pane),
   });

@@ -777,7 +777,7 @@ export const ja: Dictionary = {
   "chat.scrollback.noSessionReported":
     "{agent} のセッションが Herdr に報告されていません。Herdr 連携をインストールまたは更新し、このペインでエージェントを再起動してください。",
   "chat.scrollback.noSessionYet":
-    "{agent}は最初のメッセージの送信後にのみセッションをHerdrに報告するため、履歴はまだありません。{agent}が返信した後もこのメッセージが表示され続ける場合は、{agent}で/hooksを実行してフックを確認するか、Herdr連携を更新してエージェントを再起動してください。",
+    "ターミナルは引き続き使用できます。このペインに対応する {agent} の会話が見つかると、「会話」で保存済みのメッセージを読めます。",
   "chat.stale.member": "このマシンでは古い Collie が動作しています。更新すると、ここで会話を追えます。",
   "chat.savedCopy": "{time} に保存したコピーです。それより前のテキストはブリッジにあります。",
   "chat.fullReply.title": "返答の全文",

@@ -121,14 +121,20 @@ test("Chat renders reply blocks inside the pane and keeps the original source av
   await expect(page.getByText("1/1", { exact: true })).toBeVisible();
 });
 
-test("Terminal offers rich replies in Transcript and remembers the device’s default for new panes", async ({ page }, testInfo) => {
+test("a new agent pane opens its transcript when its own session arrives and remembers a manual Terminal choice", async ({ page }, testInfo) => {
   const terminal = page.getByRole("radio", { name: en["chat.view.terminal"], exact: true });
   const transcript = page.getByRole("radio", { name: en["chat.view.transcript"], exact: true });
   const thread = page.locator('[data-slot="pane-transcript"]');
+  let hasSession = false;
+  await page.route((url) => url.pathname === "/api/snapshot", (route) => route.fulfill({
+    json: { ...snapshot, agents: snapshot.agents.map((agent) => agent.paneId === KIRO_PANE_ID ? Object.assign({}, agent, { hasSession }) : agent) },
+  }));
   await page.goto(`/pane/${encodeURIComponent(KIRO_PANE_ID)}`);
-  await expect(terminal).toBeChecked();
-  await transcript.click();
-  await expect(transcript).toBeChecked();
+  await expect(page.getByRole("button", { name: en["chat.paneMenu.aria"], exact: true })).toBeVisible();
+  await expect(transcript).toHaveCount(0);
+  await expect(thread).toHaveCount(0);
+  hasSession = true;
+  await expect(transcript).toBeChecked({ timeout: 20_000 });
   await expect(thread.getByRole("heading", { name: "Delivery check" })).toBeVisible();
   await expect(thread.getByRole("columnheader")).toHaveText(["Stage", "Messages"]);
   await expect(thread.locator("figure svg text")).toHaveText(["Read", "Send"]);
@@ -139,13 +145,19 @@ test("Terminal offers rich replies in Transcript and remembers the device’s de
   await page.getByRole("button", { name: en["chat.paneMenu.aria"], exact: true }).click();
   await page.getByRole("button", { name: en["composer.controls.displayAria"], exact: true }).click();
   const first = page.getByRole("switch", { name: en["settings.display.transcriptFirst"] });
-  await expect(first).not.toBeChecked();
-  await first.click();
   await expect(first).toBeChecked();
+  await first.click();
+  await expect(first).not.toBeChecked();
 
   await page.goto(`/pane/${encodeURIComponent(next.paneId)}`);
+  await expect(terminal).toBeChecked();
+  await transcript.click();
   await expect(transcript).toBeChecked();
   await expect(thread.getByRole("heading", { name: "Delivery check" })).toBeVisible();
+  await page.getByRole("button", { name: en["chat.paneMenu.aria"], exact: true }).click();
+  await page.getByRole("button", { name: en["composer.controls.displayAria"], exact: true }).click();
+  await first.click();
+  await expect(first).toBeChecked();
   await page.goto(`/pane/${encodeURIComponent(KIRO_PANE_ID)}`);
   await expect(terminal).toBeChecked();
 });

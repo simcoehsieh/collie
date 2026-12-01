@@ -115,12 +115,8 @@ export interface DisplayPrefs {
    * host or another herdr session is a different pane, and a shared key would let one machine's
    * choice decide another's.
    *
-   * ABSENT IS NOT "terminal" — it is "no choice made", which `paneViewFor` resolves to the default
-   * for the pane's kind. That is what lets the default change without rewriting everyone's stored
-   * map (it did: transcript-first shipped on 2026-09-11 and was flipped back to terminal-first the
-   * same day — Simcoe wants a new tab to open on the screen the agent is actually drawing, with the
-   * thread one tap away rather than the other way round), and what keeps a shell pane out of a view
-   * it has no journal for.
+   * With no entry, the pane follows the device's transcriptFirst setting once it can read its
+   * journal. An explicit terminal entry keeps the mirror even when that setting is on.
    */
   // FORK field: optional for the same reason; absent reads as no pane chosen.
   paneView?: Record<string, PaneView>;
@@ -183,9 +179,8 @@ export type PaneView = "transcript" | "terminal";
 export const PANE_VIEW_MAX = 80;
 
 /**
- * The view a pane opens in: the operator's own choice for THIS pane, or the default — the TERMINAL,
- * for every kind. The transcript is offered, remembered per pane, and one tap away; it is not what
- * a pane opens on (see the `paneView` field for the history of that default).
+ * The explicitly chosen view for this pane. Without a choice, return the terminal while the
+ * caller decides whether a journal is ready for the device's automatic transcript view.
  *
  * `isAgent` is the caller's answer, not a guess made here — the pane view already knows whether it
  * is looking at an agent or a bare shell, and a shell has no transcript to show, so a stored
@@ -218,7 +213,7 @@ export function seedPaneView(paneKey: string, view: PaneView): void {
   try {
     if (typeof localStorage === "undefined") return;
     const current = loadPrefs();
-    savePrefs({ ...current, paneView: { ...(current.paneView ?? {}), [paneKey]: view } });
+    savePrefs({ ...current, paneView: { ...current.paneView, [paneKey]: view } });
   } catch {
     // Ignore quota / SSR write errors — the pane simply opens on its default view.
   }

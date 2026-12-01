@@ -13,6 +13,8 @@ stays true).
 
 ## On top of 1.30.1
 
+- **Codex panes can open their formatted conversation on Herdr Core.** Meow checks the terminal’s thread identity against its saved history. A fresh device opens readable conversations automatically and remembers a manual Terminal choice.
+
 - **The desktop pane header switches between Transcript and Terminal.** Select a pane to change how its replies are displayed.
 
 - **Chat draws diagrams and colours code in replies.** Mermaid flowcharts, pies and categorical bar and line charts open as pictures with their source and copy control. Code shows its language and highlights changes. Tables align numeric columns and pan independently on a phone. Very large tables keep their searchable, copyable source. In Chat and terminal settings, each device can open new agent panes on their formatted transcript.

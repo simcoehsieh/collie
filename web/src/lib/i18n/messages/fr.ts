@@ -700,7 +700,7 @@ export const fr: PartialDictionary = {
   "chat.scrollback.loadOlder": "Charger plus ancien",
   "chat.scrollback.loading": "Chargement…",
   "chat.scrollback.noSessionReported": "{agent} n'a pas signalé de session à Herdr. Installez ou mettez à jour son intégration Herdr, puis redémarrez l'agent dans ce volet.",
-  "chat.scrollback.noSessionYet": "{agent} ne signale sa session à Herdr qu'après son premier message, il n'y a donc pas encore d'historique. Si cette note persiste après la réponse de {agent}, vérifiez ses hooks avec /hooks dans {agent}, ou mettez à jour l'intégration Herdr et redémarrez l'agent.",
+  "chat.scrollback.noSessionYet": "Vous pouvez continuer à utiliser le terminal. Une fois la conversation de {agent} associée à ce volet, vous pourrez lire les messages enregistrés dans la transcription.",
   "chat.stale.member": "Cette machine exécute une version plus ancienne de Collie. Mettez-la à jour pour suivre la conversation ici.",
   "chat.savedCopy": "Copie enregistrée de {time}. Le texte plus ancien est sur le bridge.",
   "chat.fullReply.title": "Réponse complète",

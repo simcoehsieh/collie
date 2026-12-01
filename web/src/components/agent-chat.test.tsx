@@ -176,10 +176,8 @@ describe("AgentChat — the plus shows exactly what its tap launches", () => {
 
 // ── FORK: CHAT MODE GAVE AN AGENT PANE A SECOND VIEW ─────────────────────────
 // A pane that HAS a transcript can show it instead of the mirror (agent-chat.tsx § chat mode). The
-// default is the TERMINAL (it was the transcript for one morning — use-display-prefs.ts says why it
-// flipped), so a case about the mirror needs no pin; the pin is kept where a case wants to SAY it
-// is on the mirror, and its twin below puts a pane on the transcript for the cases about leaving
-// it. Both write the operator's own per-pane choice exactly as the app writes it — the stored
+// Pin the terminal for cases about the mirror, or the transcript for the cases about leaving it.
+// Both write the operator's own per-pane choice exactly as the app writes it — the stored
 // display prefs — rather than reaching past the preference with a prop, so what these tests
 // exercise is still the shipped path. `localStorage` is cleared between cases by the shared setup,
 // so nothing leaks forward.
@@ -2026,13 +2024,13 @@ describe("AgentChat — no session reported", () => {
 
   // #294: Codex reports its session only once its first prompt is submitted, so a fresh Codex pane
   // has none and nothing is broken. Its note must not tell the operator to reinstall a working hook.
-  it("tells a Codex pane with no session yet that it reports on its first message", () => {
+  it("explains that the terminal remains available until the Codex conversation is matched", () => {
     const agent = { ...fixtureAgents[0]!, agent: "codex" };
     renderChat({ agent, agents: [agent] });
     expect(noSessionNote()).not.toBeInTheDocument();
-    const note = screen.getByText(/reports its session to Herdr only after its first message/i);
-    expect(note).toHaveTextContent(/^codex /);
-    expect(note).toHaveTextContent("/hooks in codex");
+    const note = screen.getByText(/you can keep using Terminal/i);
+    expect(note).toHaveTextContent("matched to its codex conversation");
+    expect(note).not.toHaveTextContent("/hooks");
     expect(note.closest("button")).toBeNull();
   });
 
@@ -3842,9 +3840,8 @@ describe("AgentChat — what changed, the file viewer, and the mirror's chips", 
 
 // ── FORK: CHAT MODE — WHICH OF THE PANE'S TWO REPRESENTATIONS IS ON SCREEN ───
 //
-// An agent pane is a conversation that happens to be rendered in a terminal. It OPENS on the
-// terminal (the default flipped back from the transcript on 2026-09-11 — use-display-prefs.ts), with
-// the conversation one tap away; what is pinned here is everything that keeps the transcript from
+// An agent pane opens on the terminal while its saved conversation is being read, then shows it.
+// What is pinned here is everything that keeps the transcript from
 // being a view you can get stuck in: the mirror is one tap away, and two states take it back WITHOUT
 // asking — a dialog that owns the keyboard, and an open find bar. Neither writes the preference.
 describe("AgentChat — chat mode", () => {
@@ -3868,16 +3865,15 @@ describe("AgentChat — chat mode", () => {
   /** The mirror's own <pre>: present exactly when the terminal view is the one on screen. */
   const mirror = () => document.querySelector("pre");
 
-  it("an agent pane with a transcript opens on the terminal, the conversation one tap away", async () => {
+  it("an unchosen pane opens its readable transcript and offers the terminal one tap away", async () => {
     const user = userEvent.setup();
     renderChat({ ...withTab, agent: sessionAgent(), agents: [sessionAgent()], text: paneTextWithDraft("recent pane output") });
     expect(mirror()).not.toBeNull();
     await waitFor(() => expect(toggle()).toBeInTheDocument());
-    expect(terminalTab()).toHaveAttribute("aria-checked", "true");
-
-    await user.click(transcriptTab());
-    await waitFor(() => expect(mirror()).toBeNull());
-    expect(transcriptTab()).toHaveAttribute("aria-checked", "true");
+    await waitFor(() => expect(transcriptTab()).toBeChecked());
+    expect(mirror()).toBeNull();
+    await user.click(terminalTab());
+    expect(mirror()).toHaveTextContent("recent pane output");
   });
 
   // ONE TAP, from the transcript itself: its scroller ends in this row, so the mirror never depends
@@ -4888,7 +4884,7 @@ describe("AgentChat: a new agent pane draws Chat from the first frame", () => {
     const view = renderShell();
     await handOver(view, agentOf("codex", "idle", false));
     expect(startLine()).toBeInTheDocument();
-    expect(screen.queryByText(/first message/)).toBeNull(); // no "reports its session" note
+    expect(screen.queryByText(/you can keep using Terminal/i)).toBeNull();
 
     view.set(agentOf("codex", "working", false)); // the first prompt
     await advance(view, 2000);
@@ -5067,10 +5063,10 @@ describe("AgentChat: a new agent pane draws Chat from the first frame", () => {
   });
 
   it("(e) a device on the terminal sees the terminal throughout, and the cover still lifts once", async () => {
-    localStorage.setItem("collie:dash-prefs:v1", JSON.stringify({ paneView: "terminal" }));
+    localStorage.setItem("collie:dash-prefs:v1", JSON.stringify({ paneView: "terminal", transcriptFirst: false }));
     const view = renderShell();
     await handOver(view, agentOf("codex", "idle", false));
-    expect(screen.getByText(/reports its session to Herdr only after its first message/i)).toBeInTheDocument();
+    expect(screen.getByText(/you can keep using Terminal/i)).toBeInTheDocument();
     view.set(agentOf("codex", "working", false));
     await advance(view, 16_000);
     view.set(agentOf("codex", "done", false));
@@ -5081,7 +5077,7 @@ describe("AgentChat: a new agent pane draws Chat from the first frame", () => {
   });
 
   it("(e) on the terminal, a harness with its session at start is not drawn as Chat either", async () => {
-    localStorage.setItem("collie:dash-prefs:v1", JSON.stringify({ paneView: "terminal" }));
+    localStorage.setItem("collie:dash-prefs:v1", JSON.stringify({ paneView: "terminal", transcriptFirst: false }));
     const view = renderShell();
     await handOver(view, agentOf("claude", "working", true));
     expect(bodies(view.frames)).toEqual(["terminal"]);
@@ -5711,7 +5707,7 @@ describe("AgentChat, the newest turn's picture on a pi pane (M39, #292)", () => 
   });
 
   beforeEach(() => {
-    localStorage.setItem("collie:dash-prefs:v1", JSON.stringify({ paneView: "terminal" }));
+    localStorage.setItem("collie:dash-prefs:v1", JSON.stringify({ paneView: "terminal", transcriptFirst: false }));
     server.use(
       http.get(/\/api\/pane\/[^/]+\/history/, () =>
         HttpResponse.json({

@@ -1569,8 +1569,8 @@ export function AgentChat({
   //
   // Codex reports its session only once its first prompt is submitted (#294, the reason sits at
   // `REPORTS_SESSION_ON_FIRST_PROMPT` in bridge/journal/registry.ts), so on a fresh Codex pane the
-  // absent session is expected, not a broken hook. Its note says so and names the remedy only for
-  // a note that outlives a reply. The bridge keeps no "has had a turn" fact to hide it with instead.
+  // absent session is expected. The pane may also be awaiting an exact journal match after a
+  // reply. Its note covers both cases while the operator keeps working in the terminal.
   const noSessionReported =
     sessionLog.capable && hasJournalAdapter(agent?.agent) && !agent?.hasSession;
   const noSessionKey = reportsSessionOnFirstPrompt(agent?.agent)
@@ -1607,7 +1607,13 @@ export function AgentChat({
   const chatChosen = gridless || ((agentView.aside ?? dash.prefs.paneView) === "chat" && !screenForced);
   // Where a pick of Terminal or Chat goes: the device's standing choice, or, with a view on, a look for
   // this session that leaves the view on (hooks/use-agent-view-pane.ts).
-  const paneViewChange = agentView.on ? agentView.setAside : dash.setPaneView;
+  const paneKey = paneScopeKey(scope, paneId);
+  function paneViewChange(view: "terminal" | "chat") {
+    if (agentView.on) return agentView.setAside(view);
+    // The Terminal menu row is an explicit choice for this pane, even when new panes prefer the transcript.
+    if (view === "terminal") setPaneView(paneKey, view);
+    dash.setPaneView(view);
+  }
   // The chat route is asked only where a session exists to read: a pane with none has nothing for
   // it to answer. The poll that already exists moves it (ADR 0073); disabled is free.
   const chatFetch = chatChosen && historyAvailable;
@@ -1804,15 +1810,12 @@ export function AgentChat({
   //    means seeing the prompt, the up-levelled option buttons live in the mirror, and the journal
   //    has not been written yet anyway — so a pane that blocks swaps itself back. This is the rule
   //    that makes chat mode safe to leave ON for a pane: there is no state in which the operator is
-  //    left looking at a thread while the agent waits on a question they cannot see. (It was the
-  //    DEFAULT for one morning; a pane opens on the terminal again since 2026-09-11 — the
-  //    `paneView` field in use-display-prefs.ts has the why — and the thread is one tap away.)
+  //    left looking at a thread while the agent waits on a question they cannot see.
   //  • FIND IS OPEN. Find searches the mirror's buffer and highlights inside it (the transcript has
   //    its own find, on the history route), so the surface it searches has to be the one on screen.
   //
   // Neither writes the preference: they are conditions, not choices, and the pane returns to the
   // operator's own view the moment they clear.
-  const paneKey = paneScopeKey(scope, paneId);
   // FORK: what this pane's agent made — the chip's count and the sheet's rows (lib/artifacts.ts).
   const { artifacts: artifactLibrary } = useArtifacts(scope);
   const paneArtifactCount = latestVersions(artifactsForPane(artifactLibrary, paneId)).length;
@@ -1831,7 +1834,7 @@ export function AgentChat({
   const autoTranscript = dash.prefs.transcriptFirst === true && !chatChosen && !Object.hasOwn(prefs.paneView ?? {}, paneKey);
   const readTranscript = transcriptOffered && (chosenView === "transcript" || autoTranscript) &&
     !dialogPresent && !findOpen && !screenForced && !agentView.showing;
-  const transcript = usePaneTranscript({ paneId, scope, enabled: readTranscript, mirrorText: readTranscript ? display : "" });
+  const transcript = usePaneTranscript({ paneId, scope, instance: agent?.instance, enabled: readTranscript, mirrorText: readTranscript ? display : "" });
   const transcriptMode = readTranscript && (chosenView === "transcript" || (!transcript.unavailable && transcript.entries.length > 0));
 
   // The desktop pane has no tab strip. Place the same control in its focused header.

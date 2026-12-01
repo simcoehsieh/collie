@@ -357,6 +357,8 @@ type TickListener = () => void;
 /** Whether the newest read of a pane's screen shows an ask the person must answer. */
 export type ScreenAsk = (paneId: string) => boolean;
 
+type PaneSessionLookup = (pane: MuxPane) => Promise<AgentSessionRef | null> | null;
+
 export class StateEngine {
   private agents: AgentView[] = [];
   private shellPanes: AgentView[] = [];
@@ -427,18 +429,20 @@ export class StateEngine {
   // The journal's names for each pane's session (see {@link SessionTitleLookup}). Absent: no pane
   // carries an agentTitle, and the screen read is the only person-set name, as before the tracker.
   private readonly titles: SessionTitleLookup | undefined;
+  private readonly sessionFor?: PaneSessionLookup;
   // The screen's ask, when the bridge reads screens (see liftScreenAsks). Absent: the mux's status
   // stands as reported.
   private screenAsk: ScreenAsk | undefined;
   constructor(
     private readonly mux: MuxAdapter,
     private readonly pollMs: number,
-    opts: { argvNames?: Readonly<Record<string, ArgvNameProbe>>; titles?: SessionTitleLookup } = {},
+    opts: { argvNames?: Readonly<Record<string, ArgvNameProbe>>; titles?: SessionTitleLookup; sessionFor?: PaneSessionLookup } = {},
   ) {
     this.cadenceMs = pollMs;
     this.baseCadenceMs = pollMs;
     this.argvNames = opts.argvNames ?? {};
     this.titles = opts.titles;
+    this.sessionFor = opts.sessionFor;
   }
 
   /**
@@ -723,6 +727,17 @@ export class StateEngine {
       // panes of its tab, the same arrangement `byPlace` reads.
       const tabPanes = new Map(tabs.map((t) => [t.tabId, t.paneCount]));
       const source = new Map(panes.map((p) => [p.paneId, p]));
+      // This snapshot has passed the session's workspace filter. Missing refs can only be filled by
+      // the installed resolver using this pane's own facts. Every poll starts again from the mux.
+      const sessionFor = this.sessionFor;
+      if (sessionFor !== undefined) {
+        await Promise.all(agents.map(async (agent) => {
+          const pane = source.get(agent.paneId);
+          if (!pane || agent.agentSession !== undefined) return;
+          const ref = await sessionFor(pane);
+          if (ref !== null) agent.agentSession = ref;
+        }));
+      }
       const position = new Map<string, number>();
       const perTab = new Map<string, number>();
       for (const p of panes) {

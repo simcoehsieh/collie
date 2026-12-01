@@ -765,7 +765,7 @@ export const zhTW: Dictionary = {
   "chat.scrollback.noSessionReported":
     "{agent} 尚未向 Herdr 回報工作階段。請安裝或更新對應的 Herdr 整合，並在目前窗格重新啟動該 Agent。",
   "chat.scrollback.noSessionYet":
-    "{agent} 僅會在發送第一則訊息後向 Herdr 回報其工作階段，因此目前尚未有歷程記錄。若 {agent} 回覆後此提示仍未消失，請在 {agent} 中使用 /hooks 檢查其掛鉤，或更新 Herdr 整合並重新啟動代理程式。",
+    "你可以繼續使用終端機。找到這個窗格對應的 {agent} 對話後，就能在「對話」檢視讀取已儲存的訊息。",
   "chat.stale.member": "此主機執行的 Collie 版本較舊。更新後即可在這裡跟隨對話。",
   "chat.savedCopy": "{time} 儲存的副本。更早的文字在 Bridge 上。",
   "chat.fullReply.title": "完整回覆",

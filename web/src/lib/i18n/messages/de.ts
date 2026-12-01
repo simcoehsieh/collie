@@ -795,7 +795,7 @@ export const de: Dictionary = {
   "chat.scrollback.noSessionReported":
     "{agent} hat keine Sitzung an Herdr gemeldet. Herdr-Integration installieren oder aktualisieren und den Agenten in diesem Pane neu starten.",
   "chat.scrollback.noSessionYet":
-    "{agent} meldet seine Sitzung erst nach seiner ersten Nachricht an Herdr, daher gibt es noch keinen Verlauf. Wenn dieser Hinweis bestehen bleibt, nachdem {agent} geantwortet hat, überprüfe die Hooks mit /hooks in {agent} oder aktualisiere die Herdr-Integration und starte den Agenten neu.",
+    "Du kannst das Terminal weiter verwenden. Sobald diesem Bereich die passende Unterhaltung mit {agent} zugeordnet ist, kannst du die gespeicherten Nachrichten im Transkript lesen.",
   "chat.stale.member": "Dieser Rechner verwendet eine ältere Collie-Version. Aktualisiere ihn, um den Verlauf hier zu verfolgen.",
   "chat.savedCopy": "Gespeicherte Kopie von {time}. Älterer Text liegt auf der Bridge.",
   "chat.fullReply.title": "Vollständige Antwort",

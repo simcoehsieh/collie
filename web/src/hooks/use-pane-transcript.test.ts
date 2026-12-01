@@ -62,6 +62,53 @@ describe("usePaneTranscript", () => {
     expect(served.asks).toHaveLength(0);
   });
 
+  it("recovers a late journal without a change to the terminal and stops retrying once it has text", async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      server.use(http.get(/\/api\/pane\/[^/]+\/history/, () => {
+        calls++;
+        if (calls === 1) return HttpResponse.json({ paneId: "w1:p1", available: false, reason: "no-log" });
+        const entries = calls === 2 ? [] : [turn("late", "now readable")];
+        return HttpResponse.json({ paneId: "w1:p1", available: true, entries, total: entries.length, hasMore: false, fileTruncated: false });
+      }));
+      const { result } = renderHook(() =>
+        usePaneTranscript({ paneId: "w1:p1", instance: "c123", enabled: true, mirrorText: "idle" }),
+      );
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(result.current.entries[0]?.uuid).toBe("late");
+      expect(calls).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("discards the old session immediately when the same pane id is reused", async () => {
+    let id = "first";
+    serveHistory(() => [turn(id, id)]);
+    const { result, rerender } = renderHook(
+      ({ instance }) => usePaneTranscript({ paneId: "w1:p1", instance, enabled: true, mirrorText: "idle" }),
+      { initialProps: { instance: "aa11" } },
+    );
+    await waitFor(() => expect(result.current.entries[0]?.uuid).toBe("first"));
+    id = "second";
+    rerender({ instance: "bb22" });
+    expect(result.current.entries).toEqual([]);
+    await waitFor(() => expect(result.current.entries[0]?.uuid).toBe("second"));
+  });
+
+  it("stops rereading a permanently empty journal while the terminal remains idle", async () => {
+    vi.useFakeTimers();
+    try {
+      const served = serveHistory(() => []);
+      renderHook(() => usePaneTranscript({ paneId: "w1:p1", enabled: true, mirrorText: "idle" }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(served.asks).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // THE CADENCE. A mirror that keeps changing is a message still streaming; only stillness is a
   // finished one. Without this the hook would re-parse a 32 MB log on every poll.
   it("does not re-read while the mirror is still moving", async () => {

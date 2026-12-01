@@ -34,7 +34,8 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isQuestionPane } from "../../types.ts";
 import { declareCapabilities } from "../capabilities.ts";
-import type { ForegroundProcess } from "../../journal/types.ts";
+import type { BeaconLiveness } from "../../beacon/reader.ts";
+import type { AgentSessionRef, ForegroundProcess, TranscriptSource } from "../../journal/types.ts";
 import { EXTENDED_ONLY_CHORDS } from "../keys.ts";
 import type { MuxAdapterFactory, MuxTarget } from "../registry.ts";
 import {
@@ -50,6 +51,7 @@ import {
   type MuxAdapter,
   type MuxCreatedPane,
   type MuxGrid,
+  type MuxPane,
   type MuxGridRequest,
   type MuxOutcome,
   type MuxRefusalOutcome,
@@ -62,11 +64,12 @@ import {
 } from "../types.ts";
 import { DEFAULT_HC_TIMEOUT_MS, defaultHcSocket, HC_GENERATION, HcClient, HcError, HcNoReply, HcTimeout, type HcRpc, type WireForeground, type WireLayout, type WireRead, type WireTerminal } from "./client.ts";
 import { routeEvent } from "./events.ts";
+import { codexFooterId, nativeCodexPin, nativeCodexTitle, verifiedCodexRef, verifiedCodexRollout } from "./codex-binding.ts";
 import { herdrCoreMachineCandidates } from "./machine-list.ts";
 import { herdrCoreBeaconMatcher } from "./markers.ts";
 import { HERDR_CORE_LOGO_SVG } from "./logo.ts";
 import { HC_UNSENDABLE_KEYS, isRawKeyText, toHcKey, type HcKey } from "./keys.ts";
-import { folderName, IMPLICIT_SPACE_ID, isLocalAddress, SPACE_LABEL, TAB_LABEL, toSnapshot } from "./layout.ts";
+import { absoluteCwd, folderName, IMPLICIT_SPACE_ID, isLocalAddress, SPACE_LABEL, TAB_LABEL, toSnapshot } from "./layout.ts";
 
 type MutableGrid = { -readonly [K in keyof MuxGrid]: MuxGrid[K] };
 
@@ -227,6 +230,7 @@ export class HerdrCoreMux implements MuxAdapter {
    * from it, so a label a program sets with `hc label` costs no call of its own.
    */
   private labels = new Map<string, Record<string, string>>();
+  private titleIds = new Map<string, string>();
 
   /** Whether the core on the socket was last seen speaking our generation. `null`: not asked yet. */
   private compatible: boolean | null = null;
@@ -283,9 +287,17 @@ export class HerdrCoreMux implements MuxAdapter {
     const snapshot = toSnapshot(read[0], read[1], this.home);
     this.foregrounds = new Map(read[0].map((terminal) => [terminal.address, terminal.foreground]));
     this.labels = new Map(read[0].map((terminal) => [terminal.address, terminal.labels]));
+    this.titleIds.clear();
+    const panes = snapshot.panes.map((pane) => {
+      if (pane.agent !== "codex" || this.foregrounds.get(pane.paneId)?.name !== "codex") return pane;
+      const native = nativeCodexTitle(pane.terminalTitle ?? "");
+      if (native === null) return pane;
+      this.titleIds.set(pane.paneId, native.prefix);
+      return { ...pane, terminalTitle: native.title };
+    });
     this.forgetGonePanes(snapshot);
     this.noteHistoryState(snapshot);
-    return snapshot;
+    return { ...snapshot, panes };
   }
 
   /**
@@ -317,6 +329,25 @@ export class HerdrCoreMux implements MuxAdapter {
    */
   paneLabels(paneId: string): Record<string, string> | undefined {
     return this.labels.get(paneId);
+  }
+
+  /** Called only after the workspace filter. A native title with an ID always requires its current
+   * footer, even when a previous registrar's labels still exist on this terminal. */
+  codexSession(pane: MuxPane, source: Pick<TranscriptSource, "resolve">, liveness: BeaconLiveness): Promise<AgentSessionRef | null> | null {
+    const fg = this.foregrounds.get(pane.paneId);
+    if (pane.agent !== "codex" || fg?.name !== "codex" || pane.agentSession !== undefined) return null;
+    const prefix = this.titleIds.get(pane.paneId);
+    if (prefix === undefined) {
+      const pin = nativeCodexPin(pane, fg, this.labels.get(pane.paneId), this.home);
+      return pin === null ? null : verifiedCodexRef(pin, source, liveness);
+    }
+    const cwd = absoluteCwd(fg.cwd, this.home);
+    if (cwd === "" || cwd !== pane.cwd || !Number.isSafeInteger(fg.pid) || (fg.pid ?? 0) <= 0) return null;
+    return this.readGrid(pane.paneId, { scope: "viewport", lines: 14, styling: "strip" }).then(async (read) => {
+      if (!read.ok || read.value.partial || read.value.truncated) return null;
+      const id = codexFooterId(read.value.text, prefix);
+      return id === null ? null : verifiedCodexRollout({ kind: "id", value: id }, cwd, source);
+    });
   }
 
   /** A no-op that resolves, as Herdr's is: every snapshot is a fresh read, and the watch pushes. */

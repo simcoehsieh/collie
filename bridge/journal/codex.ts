@@ -826,6 +826,18 @@ async function firstLineOf(path: string): Promise<string> {
   }
 }
 
+/** The initial cwd in the bounded first session_meta row, only for this exact thread. */
+export async function codexRolloutCwd(path: string, sessionId: string): Promise<string | null> {
+  try {
+    // SAFETY: JSON.parse yields a JsonValue. Both object levels and both fields are checked.
+    const row = asRecord(JSON.parse(await firstLineOf(path)) as JsonValue);
+    const meta = row?.type === "session_meta" ? asRecord(row.payload) : null;
+    return meta?.id === sessionId && typeof meta.cwd === "string" ? meta.cwd : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The rollout files under `root` whose name `match` accepts, in the order {@link
  * CodexTranscriptSource} tries them: newest date folder first, largest name first inside a folder.

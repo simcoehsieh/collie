@@ -698,7 +698,7 @@ export const pt: PartialDictionary = {
   "chat.scrollback.loadOlder": "Carregar anteriores",
   "chat.scrollback.loading": "Carregando…",
   "chat.scrollback.noSessionReported": "O {agent} não relatou uma sessão ao Herdr. Instale ou atualize a integração do Herdr para ele e reinicie o agente neste painel.",
-  "chat.scrollback.noSessionYet": "O {agent} só relata a sessão ao Herdr após sua primeira mensagem, então ainda não há histórico. Se esta nota continuar após o {agent} responder, revise os hooks com /hooks no {agent} ou atualize a integração do Herdr e reinicie o agente.",
+  "chat.scrollback.noSessionYet": "Pode continuar a usar o terminal. Assim que a conversa de {agent} for associada a este painel, poderá ler as mensagens guardadas na transcrição.",
   "chat.stale.member": "Esta máquina executa um Collie mais antigo. Atualize-o para acompanhar a conversa aqui.",
   "chat.savedCopy": "Cópia salva de {time}. O texto mais antigo está na bridge.",
   "chat.fullReply.title": "Resposta completa",

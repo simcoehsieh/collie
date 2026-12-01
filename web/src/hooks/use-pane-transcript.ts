@@ -33,6 +33,9 @@ export const PANE_OLDER_PAGE = 120;
 
 /** How long the mirror must hold still before its content counts as a finished message. */
 const SETTLE_MS = 1500;
+// The first journal page can lag the screen that produced it. Retry a missing/empty journal a
+// few times even if the terminal stays idle, then return to the normal mirror-settled cadence.
+const JOURNAL_RETRY_MS = [1000, 3000, 8000] as const;
 
 export interface PaneTranscriptState {
   /** Oldest-first, ready to render top-down. Empty until the first read lands. */
@@ -65,12 +68,15 @@ const EMPTY: TranscriptEntry[] = [];
 export function usePaneTranscript({
   paneId,
   scope,
+  instance,
   enabled,
   mirrorText,
 }: {
   paneId: string;
   /** Which machine + session this pane lives on — the same address every other pane read carries. */
   scope?: Scope;
+  /** The running agent session may change while the multiplexer pane address stays the same. */
+  instance?: string;
   /** False for a pane with no journal, or while the operator is looking at the terminal instead. */
   enabled: boolean;
   /** The mirror as displayed — its STILLNESS is the trigger; its content is not read here. */
@@ -88,7 +94,7 @@ export function usePaneTranscript({
 
   // A thread belongs to the pane it was read from. Keyed on the ADDRESS, not the pane id: the same
   // pane id on another host or session is a different pane (the rule `useLatestReply` states).
-  const address = paneScopeKey(scope, paneId);
+  const address = `${paneScopeKey(scope, paneId)}\u0000${instance ?? ""}`;
   const olderRequest = useRef<AbortController | null>(null);
   useEffect(() => {
     setLoading(false);
@@ -116,11 +122,12 @@ export function usePaneTranscript({
   useEffect(() => {
     if (!enabled) return;
     const abort = new AbortController();
-    let live = true;
-    void (async () => {
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    async function read() {
       try {
         const page = await fetchHistory(paneId, { limit: PANE_TURNS }, scope, abort.signal);
-        if (!live) return;
+        if (abort.signal.aborted) return;
         if (page.available) {
           setBase({ entries: page.entries, hasMore: page.hasMore });
           setUnavailable(false);
@@ -128,12 +135,19 @@ export function usePaneTranscript({
           setUnavailable(true);
         }
         setAnsweredAddress(address);
+        const waiting = page.available ? page.entries.length === 0 : page.reason === "no-log" || page.reason === "no-session";
+        const delay = JOURNAL_RETRY_MS[attempt];
+        if (waiting && delay !== undefined) {
+          attempt++;
+          retryTimer = setTimeout(() => void read(), delay);
+        }
       } catch {
         // A cancelled or failed read leaves whatever we already hold on screen.
       }
-    })();
+    }
+    void read();
     return () => {
-      live = false;
+      clearTimeout(retryTimer);
       abort.abort();
     };
     // `scope` is safe in a dependency array: scopes read off a URL are interned to one frozen
@@ -151,10 +165,13 @@ export function usePaneTranscript({
   }, [base, older]);
 
   const hasMore = older.length > 0 ? olderHasMore : (base?.hasMore ?? false);
+  // A wide pane can be reused for another address or running agent before its reset effect runs.
+  // Hide the old answer in that render and never page a new instance with an old instance's cursor.
+  const ready = answeredAddress === address;
 
   const loadOlder = useCallback(() => {
     const oldest = entries[0]?.uuid;
-    if (!enabled || olderRequest.current || loading || !hasMore || oldest === undefined) return;
+    if (!enabled || !ready || olderRequest.current || loading || !hasMore || oldest === undefined) return;
     const abort = new AbortController();
     olderRequest.current = abort;
     setLoading(true);
@@ -177,7 +194,7 @@ export function usePaneTranscript({
         }
       }
     })();
-  }, [entries, hasMore, loading, paneId, scope, enabled]);
+  }, [entries, hasMore, loading, paneId, scope, enabled, ready]);
 
   // `loadOlder` closes over `entries`, which changes on every refresh; the ref keeps the identity of
   // the callback handed to a scroll listener stable without re-subscribing it per poll.
@@ -185,8 +202,5 @@ export function usePaneTranscript({
   latest.current = loadOlder;
   const stableLoadOlder = useCallback(() => latest.current(), []);
 
-  // The wide view can reuse one component for another address. Hide the old answer in that very
-  // render; the reset effect and the new request have not run yet.
-  const ready = answeredAddress === address;
   return { entries: ready ? entries : EMPTY, hasMore: ready && hasMore, loading: ready && loading, loadOlder: stableLoadOlder, ready, unavailable: ready && unavailable };
 }
