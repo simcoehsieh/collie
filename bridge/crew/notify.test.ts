@@ -10,6 +10,7 @@ import { AskPush } from "../durable/ask-push.ts";
 import { AskGuardStore, DEFAULT_GUARD_LIMITS } from "../durable/guard.ts";
 import type { NotifyClock } from "../notifications.ts";
 import type { PushMessage } from "../push.ts";
+import type { BinaryPromptPeek } from "../prompt-peek.ts";
 import type { ReplyLine } from "../reply-peek.ts";
 import type { AgentStatus, PaneWire } from "../types.ts";
 import type { PeerSnapshotBody } from "./merge.ts";
@@ -76,6 +77,7 @@ function notifier(
     muted?: () => boolean;
     individual?: () => boolean;
     replyPeek?: (host: string, paneId: string) => Promise<ReplyLine | null>;
+    peek?: (host: string, paneId: string) => Promise<BinaryPromptPeek | null>;
   } = {},
 ) {
   const clock = new FakeClock();
@@ -88,6 +90,7 @@ function notifier(
     prefs: { isNotifiable: opts.notifiable ?? ((s) => s === "blocked" || s === "done") },
     individual: opts.individual,
     replyPeek: opts.replyPeek,
+    peek: opts.peek,
   });
   return { clock, push, peer };
 }
@@ -267,6 +270,27 @@ describe("PeerNotifier — a peer's alerts on the lead's phone", () => {
     expect(push.sent[0]?.title).toBe("All 114 tests pass");
     expect(push.sent[0]?.body).toBe("");
     expect(push.sent[0]?.titleCode).toBeUndefined();
+  });
+
+  // FORK (2026-12-02): the Yes/No buttons were lost the same way as the line — a member's blocked
+  // push went out without the screen read that puts them there.
+  test("a member's blocked push carries Yes/No when its screen shows a yes/no dialog", async () => {
+    const asked: string[] = [];
+    const dialog = { yes: ["1", "Enter"], no: ["Escape"], region: "Do you want to proceed?\n❯ 1. Yes\n  2. No" };
+    const { clock, push, peer } = notifier({
+      peek: async (host, paneId) => {
+        asked.push(`${host}/${paneId}`);
+        return dialog;
+      },
+    });
+    peer.observe("laptop", body([pane("p1", "working")]));
+    peer.observe("laptop", body([pane("p1", "blocked")]));
+    clock.fireAll();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(asked).toEqual(["laptop/p1"]);
+    expect(push.sent).toHaveLength(1);
+    expect(push.sent[0]?.approve).toEqual(dialog);
+    expect(push.sent[0]?.host).toBe("laptop");
   });
 
   test("a member whose line cannot be read still gets its done push, with the old body", async () => {

@@ -13,6 +13,7 @@ stays true).
 
 ## On top of 1.30.1
 
+- A member's "needs you" push has its Yes/No buttons again: the lead reads the member's screen through the crew link before it sends.
 - A "done" push is the key point of the agent's reply, measured to fit the lock screen with no "…": the first sentence (or clauses) as the title, the rest of the first paragraph, in whole sentences, as the body; the pane address and the machine name (`peiyudemac-mini-hc ·`) are gone from every push.
 - A member's "is done" push carries the agent's own first line again. Since the panes moved to herdr-core every push is a member's, and the lead pushed those with the address only; it now reads the line through the crew link (`pane/<id>/history`). The line also skips a leading Markdown table, so a "table first" reply shows its first sentence, not the header row.
 - **Pane notification rules also apply to crew members.** A pane set to alert only when it needs input stays quiet when it finishes, including when a different machine reports the change.

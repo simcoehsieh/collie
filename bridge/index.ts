@@ -3071,6 +3071,25 @@ const peerNotifier =
           if (!res.ok) return null;
           return memberReplyLine(await res.json().catch(() => null));
         },
+        // FORK: a member's single `blocked` push gets its Yes/No buttons too. The screen is read the
+        // way the local peek reads it — the pane route's recent read of 60 lines, styling kept —
+        // through the crew link. The tap's keys go back with `host` and the member's own binding check.
+        peek: async (host, paneId) => {
+          const lead = crewLead;
+          if (lead === undefined) return null;
+          const resolved = lead.resolve({ kind: "member", id: host });
+          if (resolved === undefined || resolved.kind !== "peer") return null;
+          const url = new URL(`http://collie.invalid/api/pane/${encodeURIComponent(paneId)}`);
+          url.searchParams.set("lines", "60");
+          url.searchParams.set("host", host);
+          const res = await lead.forward(new Request(url, { signal: AbortSignal.timeout(5_000) }), url, resolved, {
+            device: null,
+          });
+          if (!res.ok) return null;
+          const body: unknown = await res.json().catch(() => null);
+          const text = typeof body === "object" && body !== null ? (body as { text?: unknown }).text : undefined;
+          return typeof text === "string" ? peekBinaryPrompt(text) : null;
+        },
       })
     : undefined;
 

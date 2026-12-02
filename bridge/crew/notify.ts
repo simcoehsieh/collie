@@ -8,6 +8,7 @@ import {
 } from "../notifications.ts";
 import type { NotifyPrefsStore } from "../notify-prefs.ts";
 import type { PushMessage } from "../push.ts";
+import type { BinaryPromptPeek } from "../prompt-peek.ts";
 import type { ReplyLine } from "../reply-peek.ts";
 import { askFloodMessage, AskPush } from "../durable/ask-push.ts";
 import { DEFAULT_GUARD_SESSION } from "../durable/guard.ts";
@@ -109,6 +110,13 @@ export interface PeerNotifierDeps<H> {
    * Absent, or null at any branch: the push keeps the address-only body it always had.
    */
   readonly replyPeek?: (host: string, paneId: string) => Promise<ReplyLine | null>;
+  /**
+   * FORK: the Yes/No dialog at the tail of a member's pane, for a single `blocked` push
+   * (bridge/prompt-peek.ts). Production reads the member's screen through the crew link's
+   * `pane/<id>` (bridge/index.ts). The tap's keys already carry `host`, so the member checks the
+   * dialog is still there before it types. Absent, or null: the push has no buttons, as before.
+   */
+  readonly peek?: (host: string, paneId: string) => Promise<BinaryPromptPeek | null>;
 }
 
 /**
@@ -229,12 +237,13 @@ export class PeerNotifier<H = unknown> {
   private create(host: string): HostEntry<H> {
     // Each host keeps one notification slot. Session is part of the rule identity on its panes.
     const replyPeek = this.deps.replyPeek;
+    const peek = this.deps.peek;
     const sink = makeNotifySink(
       this.deps.push,
       this.deps.mute,
       crewHerdTagFor(host, true, ""),
       { host },
-      undefined,
+      peek === undefined ? undefined : (paneId) => peek(host, paneId),
       replyPeek === undefined ? undefined : (paneId) => replyPeek(host, paneId),
     );
     const entry = {

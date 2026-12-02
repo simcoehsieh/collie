@@ -590,3 +590,8 @@ rest of the FIRST paragraph, whole sentences only, within `BODY_COLUMNS` (140) â
 not fit is left out. Both budgets come from a photo of the lock screen (title ~30 columns beside the
 time, body 4 lines of ~38). `proseExcerpt` keeps paragraphs and drops tables, fences and lead-in lines
 ending in a colon. No "â€¦" anywhere.
+
+The Yes/No buttons on a member's `blocked` push were lost the same way (2026-12-02):
+`PeerNotifierDeps.peek` now reads the member's screen through `CrewLead.forward` on `pane/<id>?lines=60`
+and runs `peekBinaryPrompt` on it. The tap needs nothing new: the worker's keys already carry `host`,
+and the member's prompt binding refuses a dialog that changed. Pinned in `bridge/crew/notify.test.ts`.
