@@ -577,3 +577,8 @@ push is the lead's `PeerNotifier` speaking for a member. That sink had no reply 
 now reads the member's `pane/<id>/history` through `CrewLead.forward` (bridge/index.ts) and
 `memberReplyLine` (bridge/reply-peek.ts) checks the body before using it. `firstProseLine` skips Markdown
 table rows on its first pass. Pinned in `bridge/crew/notify.test.ts` and `bridge/reply-peek.test.ts`.
+
+Same day, Simcoe's pick: a `done` push with a line shows ONLY that line, as the title, with an empty
+body (`FORK_PUSH_LINE_AS_TITLE_ON`), and no push names the machine in its body
+(`FORK_PUSH_HOST_PREFIX_ON = false`; `host` still rides the payload). An empty title is not an option:
+iOS writes "Meow" there. Pinned in `bridge/notifications.test.ts` and `bridge/crew/notify.test.ts`.

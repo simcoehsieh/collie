@@ -939,7 +939,7 @@ describe("makeNotifySink — the reply's first line", () => {
   };
   const flush = () => new Promise((r) => setTimeout(r, 0));
 
-  test("a single done alert carries the line as its body and the pane as its headline", async () => {
+  test("FORK: a single done alert carries the line as its title, with an empty body (2026-12-02)", async () => {
     const push = new RecordingPush();
     const peeked: string[] = [];
     const sink = makeNotifySink(push, { isMuted: () => false }, "collie:herd", {}, undefined, async (paneId) => {
@@ -952,8 +952,8 @@ describe("makeNotifySink — the reply's first line", () => {
     expect(push.sent).toHaveLength(1);
     // FORK: the line IS the notification — the headline becomes the pane's address (an empty title
     // makes iOS draw the app's name instead), and the space in it tells two panes of one agent apart.
-    expect(push.sent[0]!.body).toBe("All 114 tests pass.");
-    expect(push.sent[0]!.title).toBe("demo · claude");
+    expect(push.sent[0]!.title).toBe("All 114 tests pass.");
+    expect(push.sent[0]!.body).toBe("");
     // The catalogue code goes with the catalogue's sentence: left on, the worker would re-say
     // "claude is done" in the device's language over the pane's address (ADR 0074).
     expect(push.sent[0]!.titleCode).toBeUndefined();
@@ -971,11 +971,11 @@ describe("makeNotifySink — the reply's first line", () => {
     sink.renderPane("p1", done);
     await flush();
     expect(push.sent).toHaveLength(1);
-    expect(push.sent[0]).toMatchObject({ tag: "collie:herd:p1", title: "demo · claude", body: "All 114 tests pass." });
+    expect(push.sent[0]).toMatchObject({ tag: "collie:herd:p1", title: "All 114 tests pass.", body: "" });
     expect(push.sent[0]!.topic).toBe(paneTopic("collie:herd:p1"));
   });
 
-  test("a peer's line still names the machine it happened on", async () => {
+  test("FORK: a peer's line carries no machine name in the body (one Mac), only in the payload", async () => {
     const push = new RecordingPush();
     const sink = makeNotifySink(
       push,
@@ -987,8 +987,9 @@ describe("makeNotifySink — the reply's first line", () => {
     );
     sink.render(done);
     await flush();
-    expect(push.sent[0]!.body).toBe("attic · Migration applied.");
-    expect(push.sent[0]!.title).toBe("demo · claude");
+    expect(push.sent[0]!.title).toBe("Migration applied.");
+    expect(push.sent[0]!.body).toBe("");
+    expect(push.sent[0]!.host).toBe("attic");
   });
 
   test("no line, a peek that throws, a blocked alert and a digest all send the body they always had", async () => {
@@ -1042,7 +1043,7 @@ describe("makeNotifySink — the reply's first line", () => {
     sink.renderPane("p2", { ...done, paneId: "p2", renotify: false });
     await flush();
     expect(push.sent).toHaveLength(4);
-    expect(push.sent[3]).toMatchObject({ tag: "collie:herd:p2", renotify: false, body: "Deployed." });
+    expect(push.sent[3]).toMatchObject({ tag: "collie:herd:p2", renotify: false, title: "Deployed.", body: "" });
   });
 
   test("FORK: a render carries the summary's badge; a clear carries zero", () => {

@@ -149,7 +149,7 @@ describe("PeerNotifier — a peer's alerts on the lead's phone", () => {
       agent: "claude",
       titleCode: "agent.blocked",
       titleDetail: { agent: "claude" },
-      body: "laptop · collie",
+      body: "collie",
       tag: "collie:herd@laptop",
       paneId: "p1",
       renotify: true,
@@ -199,7 +199,7 @@ describe("PeerNotifier — a peer's alerts on the lead's phone", () => {
     expect(new Set(push.tags)).toEqual(new Set(["collie:herd@laptop"]));
     expect(push.sent.at(-1)).toMatchObject({
       title: "3 agents need you",
-      body: "laptop · api, web, worker",
+      body: "api, web, worker",
     });
   });
 
@@ -264,8 +264,8 @@ describe("PeerNotifier — a peer's alerts on the lead's phone", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(asked).toEqual(["laptop/p1"]);
     expect(push.sent).toHaveLength(1);
-    expect(push.sent[0]?.body).toBe("laptop · All 114 tests pass");
-    expect(push.sent[0]?.title).not.toBe("claude is done");
+    expect(push.sent[0]?.title).toBe("All 114 tests pass");
+    expect(push.sent[0]?.body).toBe("");
     expect(push.sent[0]?.titleCode).toBeUndefined();
   });
 
@@ -615,7 +615,7 @@ describe("a peer's pane that carries asks", () => {
     expect(msg?.title).toBe("durable: Ticket 400 needs a yes");
     // The program's words are not Collie's to translate, so the title carries no code.
     expect(msg?.titleCode).toBeUndefined();
-    expect(msg?.body).toBe("laptop · write_note wants to add one line to notes.txt");
+    expect(msg?.body).toBe("write_note wants to add one line to notes.txt");
     // The ask's own title and tool line still never cross.
     expect(JSON.stringify(msg)).not.toContain("shell wants");
   });
@@ -627,7 +627,7 @@ describe("a peer's pane that carries asks", () => {
     titleOnly.clock.fireAll();
     const first = titleOnly.push.sent.find((m) => m.type !== "clear");
     expect(first?.title).toBe("durable: Needs a yes");
-    expect(first?.body).toBe("laptop · collie");
+    expect(first?.body).toBe("collie");
 
     const lineOnly = guarded();
     lineOnly.peer.observe("laptop", body([pane("conv-1", "working", "durable", { asks: [] })]));
@@ -636,7 +636,7 @@ describe("a peer's pane that carries asks", () => {
     const second = lineOnly.push.sent.find((m) => m.type !== "clear");
     expect(second?.titleCode).toBe("ask.permission");
     expect(second?.title).toBe("Permission needed in durable");
-    expect(second?.body).toBe("laptop · One line.");
+    expect(second?.body).toBe("One line.");
   });
 
   test("the lead cleans and cuts the words a member sent, and ignores a push that is not text", () => {
@@ -648,7 +648,7 @@ describe("a peer's pane that carries asks", () => {
     const msg = push.sent.find((m) => m.type !== "clear");
     // 60 characters of the title (the control and the direction mark are gone), 120 of the line.
     expect(msg?.title).toBe(`durable: T${"t".repeat(59)}`);
-    expect(msg?.body).toBe(`laptop · ${"l".repeat(120)}`);
+    expect(msg?.body).toBe(`${"l".repeat(120)}`);
 
     const odd = guarded();
     odd.peer.observe("laptop", body([pane("conv-1", "working", "durable", { asks: [] })]));

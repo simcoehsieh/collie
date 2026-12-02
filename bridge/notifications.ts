@@ -132,6 +132,12 @@ export interface NotifyIdentity {
  * overwrite each other, but they also mean the text is the only thing that says *which machine* —
  * and "claude needs you" is identical on every host in the crew.
  */
+/** FORK: whether a member's push names its machine in the body. Off: one Mac, see makeNotifySink. */
+export const FORK_PUSH_HOST_PREFIX_ON = false;
+
+/** FORK: a `done` push with the agent's line shows only that line, as the title. See makeNotifySink. */
+export const FORK_PUSH_LINE_AS_TITLE_ON = true;
+
 export function makeNotifySink(
   push: PushSender,
   mute: MuteGate,
@@ -142,7 +148,10 @@ export function makeNotifySink(
 ): NotifySink {
   const { session: sessionName, host } = ident;
   /** One body, with the host prefix the crew case needs. The only place either is composed. */
-  const withHost = (body: string) => (host === undefined ? body : `${host} · ${body}`);
+  // FORK (2026-12-02): no host prefix. Every pane of this install is on one Mac, whose two Collie
+  // instances (the lead and the herdr-core member) are an implementation detail; "peiyudemac-mini-hc ·"
+  // in front of every line told the operator nothing. `msg.host` still rides the payload for the tap.
+  const withHost = (body: string) => (host === undefined || !FORK_PUSH_HOST_PREFIX_ON ? body : `${host} · ${body}`);
   // FORK: the assistant turn each pane's last `done` push carried. A `done` that arrives with the
   // SAME turn is a status that flapped (`done` → `idle` → `done`, which Herdr's seen-tracking can
   // produce while the phone is looking at the pane), not a new completion — and the operator was
@@ -221,7 +230,17 @@ export function makeNotifySink(
         // "from Meow" beneath it; what is ours is the words, and the pane's address is the most
         // useful short thing to put there — it is what tells two panes of the same agent apart.
         // Without a line the old shape stands: the verb is then the only information there is.
-        if (line !== null && s.bodyLead !== undefined) {
+        // FORK (2026-12-02, Simcoe's pick): the line IS the title and the body is empty. The pane's
+        // address above it ("Agentry › meow · claude") was one more line to read past on the lock
+        // screen; an empty title is not an option (iOS writes "Meow" there), so the bold line carries
+        // the words. A long line is cut by iOS at the title's width — the operator chose that over a
+        // second line.
+        if (line !== null && FORK_PUSH_LINE_AS_TITLE_ON) {
+          msg.title = line;
+          delete msg.titleCode;
+          delete msg.titleDetail;
+          msg.body = "";
+        } else if (line !== null && s.bodyLead !== undefined) {
           msg.title = s.agent === undefined ? s.bodyLead : `${s.bodyLead} · ${s.agent}`;
           // The title is no longer the catalogue's sentence, so the code that would let the
           // worker re-say it in the device's language must not ride along (ADR 0074): the
