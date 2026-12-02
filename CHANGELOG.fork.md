@@ -13,6 +13,7 @@ stays true).
 
 ## On top of 1.30.1
 
+- A member's "is done" push carries the agent's own first line again. Since the panes moved to herdr-core every push is a member's, and the lead pushed those with the address only; it now reads the line through the crew link (`pane/<id>/history`). The line also skips a leading Markdown table, so a "table first" reply shows its first sentence, not the header row.
 - **Pane notification rules also apply to crew members.** A pane set to alert only when it needs input stays quiet when it finishes, including when a different machine reports the change.
 
 - **The desktop dashboard gives session names a wider column.** Long pane names wrap, workspace groups share a broad reading column, and Spaces and Usage sit beside them. Each device keeps its saved filters and folded sections.

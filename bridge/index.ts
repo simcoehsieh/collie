@@ -90,7 +90,7 @@ import { NotifyPrefsStore } from "./notify-prefs.ts";
 import { createOperatorNotifyRules, createOperatorNotifySessions } from "./operator-notify.ts";
 import { ArtifactStore } from "./artifacts.ts";
 import { peekBinaryPrompt } from "./prompt-peek.ts";
-import { replyLine, type ReplyLine } from "./reply-peek.ts";
+import { memberReplyLine, replyLine, type ReplyLine } from "./reply-peek.ts";
 import { FolderStore } from "./folders.ts";
 import { WorktreeBaseStore } from "./worktree-bases.ts";
 import { spaceFolders } from "./space-view.ts";
@@ -3052,6 +3052,25 @@ const peerNotifier =
         prefs: notifyPrefs,
         individual: () => notifyPrefs.current().individual,
         asks: askPush,
+        // FORK: a member's `done` push carries the agent's own opening line too. Its journal is on the
+        // member, so the lead asks for it the way the phone does: `pane/<id>/history` through the crew
+        // link, the member's own resolution and redaction. `crewLead` is built below; this runs only
+        // after a sweep, by which time it exists. Any refusal, timeout or odd body is a null line.
+        replyPeek: async (host, paneId) => {
+          const lead = crewLead;
+          if (lead === undefined) return null;
+          const resolved = lead.resolve({ kind: "member", id: host });
+          if (resolved === undefined || resolved.kind !== "peer") return null;
+          const url = new URL(`http://collie.invalid/api/pane/${encodeURIComponent(paneId)}/history`);
+          url.searchParams.set("limit", String(REPLY_PEEK_TURNS));
+          url.searchParams.set("host", host);
+          // No lead-side mask: the member masks its own history answer when its COLLIE_REDACT is on.
+          const res = await lead.forward(new Request(url, { signal: AbortSignal.timeout(5_000) }), url, resolved, {
+            device: null,
+          });
+          if (!res.ok) return null;
+          return memberReplyLine(await res.json().catch(() => null));
+        },
       })
     : undefined;
 

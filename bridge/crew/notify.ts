@@ -8,6 +8,7 @@ import {
 } from "../notifications.ts";
 import type { NotifyPrefsStore } from "../notify-prefs.ts";
 import type { PushMessage } from "../push.ts";
+import type { ReplyLine } from "../reply-peek.ts";
 import { askFloodMessage, AskPush } from "../durable/ask-push.ts";
 import { DEFAULT_GUARD_SESSION } from "../durable/guard.ts";
 import type { AgentStatus, CrewMode, PaneWire } from "../types.ts";
@@ -101,6 +102,13 @@ export interface PeerNotifierDeps<H> {
    * Absent: every pane pushes on its way into `blocked`, as before.
    */
   readonly asks?: AskPush;
+  /**
+   * FORK: the opening line of the agent's newest message on a member's pane, for a `done` push
+   * (bridge/reply-peek.ts). The lead's own panes read their journal in-process; a member's journal is
+   * on the member, so production reads it through the crew link's `pane/<id>/history` (bridge/index.ts).
+   * Absent, or null at any branch: the push keeps the address-only body it always had.
+   */
+  readonly replyPeek?: (host: string, paneId: string) => Promise<ReplyLine | null>;
 }
 
 /**
@@ -220,7 +228,15 @@ export class PeerNotifier<H = unknown> {
 
   private create(host: string): HostEntry<H> {
     // Each host keeps one notification slot. Session is part of the rule identity on its panes.
-    const sink = makeNotifySink(this.deps.push, this.deps.mute, crewHerdTagFor(host, true, ""), { host });
+    const replyPeek = this.deps.replyPeek;
+    const sink = makeNotifySink(
+      this.deps.push,
+      this.deps.mute,
+      crewHerdTagFor(host, true, ""),
+      { host },
+      undefined,
+      replyPeek === undefined ? undefined : (paneId) => replyPeek(host, paneId),
+    );
     const entry = {
       coordinator: new NotificationCoordinator<H>(
         this.deps.clock,

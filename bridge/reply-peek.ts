@@ -38,7 +38,23 @@ const LEADING_MARKUP = /^[#>\s]*(?:[-*+]\s+|\d+[.)]\s+)?/u;
  * `web/src/lib/latest-reply.ts` makes, for the same reason.
  */
 export function firstProseLine(text: string): string {
+  // FORK (2026-12-02): a table row is skipped on the first pass. The operator's agents answer
+  // "table first", so the opening line was routinely a header row ("| 項目 | 結果 |") — words, but not
+  // the answer. A reply that is nothing but a table falls back to its first row, trimmed of pipes.
+  const prose = proseLine(text, true);
+  return prose !== "" ? prose : proseLine(text, false);
+}
+
+const TABLE_ROW = /^\s*\|/u;
+
+function proseLine(text: string, skipTables: boolean): string {
   for (const raw of text.split("\n")) {
+    if (TABLE_ROW.test(raw)) {
+      if (skipTables) continue;
+      const row = raw.trim().replace(/^\|/u, "").replace(/\|$/u, "").trim();
+      if (/[\p{L}\p{N}]/u.test(row)) return row.replace(/[*_`]+/gu, "").replace(/\s+/gu, " ");
+      continue;
+    }
     const line = raw.replace(LEADING_MARKUP, "").replace(/[*_`]+/gu, "").trim();
     if (line === "") continue;
     if (!/[\p{L}\p{N}]/u.test(line)) continue; // a rule, a fence, a row of dashes
@@ -90,4 +106,31 @@ export function replyLine(entries: readonly TranscriptEntry[], max: number = REP
     return { text: line.length > max ? `${line.slice(0, max).trimEnd()}…` : line, turn: entry.uuid };
   }
   return null;
+}
+
+/**
+ * FORK: {@link replyLine} over a member's `GET /api/pane/:id/history` answer, read through the crew
+ * link (the lead pushes for a member's panes, and the member's journal is not on the lead's disk).
+ *
+ * The body crossed a network, so it is checked rather than trusted: anything that is not an
+ * `available: true` page with an `entries` array is null, and so is any entry that is not shaped like
+ * a transcript turn. Null leaves the push's body as it was.
+ */
+export function memberReplyLine(body: unknown, max: number = REPLY_PEEK_CHARS): ReplyLine | null {
+  if (typeof body !== "object" || body === null) return null;
+  const page = body as { available?: unknown; entries?: unknown };
+  if (page.available !== true || !Array.isArray(page.entries)) return null;
+  const entries: TranscriptEntry[] = [];
+  for (const raw of page.entries as unknown[]) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const entry = raw as { role?: unknown; uuid?: unknown; parts?: unknown };
+    if (typeof entry.role !== "string" || typeof entry.uuid !== "string" || !Array.isArray(entry.parts)) continue;
+    const parts = (entry.parts as unknown[]).filter(
+      (part): part is { kind: "text"; text: string } =>
+        typeof part === "object" && part !== null && (part as { kind?: unknown }).kind === "text" && typeof (part as { text?: unknown }).text === "string",
+    );
+    // SAFETY: only `role`, `uuid` and the text parts are read by replyLine, and each was checked above.
+    entries.push({ ...(raw as TranscriptEntry), parts });
+  }
+  return replyLine(entries, max);
 }

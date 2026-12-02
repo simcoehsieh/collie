@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { firstProseLine, replyFirstLine, replyLine, REPLY_PEEK_CHARS } from "./reply-peek.ts";
+import { firstProseLine, memberReplyLine, replyFirstLine, replyLine, REPLY_PEEK_CHARS } from "./reply-peek.ts";
 import type { TranscriptEntry } from "./journal/types.ts";
 
 // The grammar half of the `done` push body. What is pinned here is what the operator sees on a lock
@@ -109,5 +109,36 @@ describe("replyLine — the line and the turn it came from", () => {
     expect(replyLine(entries)).toEqual({ text: "Deployed, all green.", turn: "a2" });
     expect(replyFirstLine(entries)).toBe("Deployed, all green.");
     expect(replyLine([entries[0]!])).toBeNull();
+  });
+});
+
+describe("memberReplyLine — a member's history answer, read through the crew link", () => {
+  const turn = (uuid: string, role: string, text: string) => ({ uuid, ts: "", role, parts: [{ kind: "text", text }] });
+
+  test("an available page gives the newest assistant turn's opening line", () => {
+    const body = { paneId: "t1", available: true, entries: [turn("u1", "user", "run the tests"), turn("a1", "assistant", "All 114 tests pass\nDetails below.")], hasMore: false, total: 2, fileTruncated: false };
+    expect(memberReplyLine(body)).toEqual({ text: "All 114 tests pass", turn: "a1" });
+  });
+
+  test("an unavailable page, a non-object and a page without entries are null", () => {
+    expect(memberReplyLine({ paneId: "t1", available: false, reason: "no-session" })).toBeNull();
+    expect(memberReplyLine(null)).toBeNull();
+    expect(memberReplyLine("nope")).toBeNull();
+    expect(memberReplyLine({ available: true })).toBeNull();
+  });
+
+  test("a malformed entry is skipped, not trusted", () => {
+    const body = { available: true, entries: [turn("a1", "assistant", "Kept"), { role: "assistant", parts: "x" }, 7] };
+    expect(memberReplyLine(body)).toEqual({ text: "Kept", turn: "a1" });
+  });
+});
+
+describe("firstProseLine skips a Markdown table (FORK, 2026-12-02)", () => {
+  test("a reply that opens with a table gives the first line after it, not its header row", () => {
+    expect(firstProseLine("| 項目 | 結果 |\n|---|---|\n| a | b |\n\n推播現在會帶 claude 的第一句話。")).toBe("推播現在會帶 claude 的第一句話。");
+  });
+
+  test("a reply that is only a table still says something: its header row", () => {
+    expect(firstProseLine("| 項目 | 結果 |\n|---|---|")).toBe("項目 | 結果");
   });
 });

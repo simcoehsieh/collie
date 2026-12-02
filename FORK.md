@@ -568,3 +568,12 @@ Screenshot setup explains the complete workflow, labels screen sizes and preserv
 address while terminal output changes. `links.ts` excludes API/health/JSON endpoints only from
 automatic suggestions; it does not change the screenshot route's host policy. The browser tests
 in `e2e/handoff-screenshot.spec.ts` cover all three surfaces on phone and tablet with fixture APIs.
+
+## A member's done push says what the agent said (2026-12-02)
+
+After the 2026-11-30 move to herdr-core, every pane belongs to the member `herdr.collie-hc`, so every
+push is the lead's `PeerNotifier` speaking for a member. That sink had no reply peek, and the phone got
+"claude is done / host · Space › Tab" with nothing else. `PeerNotifierDeps.replyPeek` (bridge/crew/notify.ts)
+now reads the member's `pane/<id>/history` through `CrewLead.forward` (bridge/index.ts) and
+`memberReplyLine` (bridge/reply-peek.ts) checks the body before using it. `firstProseLine` skips Markdown
+table rows on its first pass. Pinned in `bridge/crew/notify.test.ts` and `bridge/reply-peek.test.ts`.

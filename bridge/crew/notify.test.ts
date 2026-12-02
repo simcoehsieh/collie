@@ -10,6 +10,7 @@ import { AskPush } from "../durable/ask-push.ts";
 import { AskGuardStore, DEFAULT_GUARD_LIMITS } from "../durable/guard.ts";
 import type { NotifyClock } from "../notifications.ts";
 import type { PushMessage } from "../push.ts";
+import type { ReplyLine } from "../reply-peek.ts";
 import type { AgentStatus, PaneWire } from "../types.ts";
 import type { PeerSnapshotBody } from "./merge.ts";
 import { diffPeerAgents, herdPushGate, PeerNotifier } from "./notify.ts";
@@ -70,7 +71,12 @@ function body(agents: PaneWire[]): PeerSnapshotBody {
 }
 
 function notifier(
-  opts: { notifiable?: (s: AgentStatus) => boolean; muted?: () => boolean; individual?: () => boolean } = {},
+  opts: {
+    notifiable?: (s: AgentStatus) => boolean;
+    muted?: () => boolean;
+    individual?: () => boolean;
+    replyPeek?: (host: string, paneId: string) => Promise<ReplyLine | null>;
+  } = {},
 ) {
   const clock = new FakeClock();
   const push = new RecordingPush();
@@ -81,6 +87,7 @@ function notifier(
     delayMs: 5_000,
     prefs: { isNotifiable: opts.notifiable ?? ((s) => s === "blocked" || s === "done") },
     individual: opts.individual,
+    replyPeek: opts.replyPeek,
   });
   return { clock, push, peer };
 }
@@ -239,6 +246,37 @@ describe("PeerNotifier — a peer's alerts on the lead's phone", () => {
     expect(push.sent[0]?.title).toBe("claude is done");
     expect(push.sent[0]?.titleCode).toBe("agent.done");
     expect(push.sent[0]?.host).toBe("laptop");
+  });
+
+  // FORK (2026-12-02): since the panes moved to herdr-core every push is a member's, and a member's
+  // `done` read "claude is done" with nothing else. The lead now asks the member for the line.
+  test("a member's done push carries the agent's own opening line, asked for that host and pane", async () => {
+    const asked: string[] = [];
+    const { clock, push, peer } = notifier({
+      replyPeek: async (host, paneId) => {
+        asked.push(`${host}/${paneId}`);
+        return { text: "All 114 tests pass", turn: "u1" };
+      },
+    });
+    peer.observe("laptop", body([pane("p1", "working")]));
+    peer.observe("laptop", body([pane("p1", "done")]));
+    clock.fireAll();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(asked).toEqual(["laptop/p1"]);
+    expect(push.sent).toHaveLength(1);
+    expect(push.sent[0]?.body).toBe("laptop · All 114 tests pass");
+    expect(push.sent[0]?.title).not.toBe("claude is done");
+    expect(push.sent[0]?.titleCode).toBeUndefined();
+  });
+
+  test("a member whose line cannot be read still gets its done push, with the old body", async () => {
+    const { clock, push, peer } = notifier({ replyPeek: async () => null });
+    peer.observe("laptop", body([pane("p1", "working")]));
+    peer.observe("laptop", body([pane("p1", "done")]));
+    clock.fireAll();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(push.sent).toHaveLength(1);
+    expect(push.sent[0]?.title).toBe("claude is done");
   });
 
   test("a pane closing on the peer retracts it too", () => {
