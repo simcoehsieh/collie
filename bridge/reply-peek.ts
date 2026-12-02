@@ -24,7 +24,7 @@ import type { TranscriptEntry } from "./journal/types.ts";
  * the budget is the SCREEN's and not the transport's. 120 characters is about two lines at a phone's
  * body size, which is what an operator reads without unlocking.
  */
-export const REPLY_PEEK_CHARS = 160;
+export const REPLY_PEEK_CHARS = 600;
 
 /** Markdown furniture that carries no words: a heading's hashes, a bullet, a quote, emphasis runs. */
 const LEADING_MARKUP = /^[#>\s]*(?:[-*+]\s+|\d+[.)]\s+)?/u;
@@ -105,7 +105,9 @@ export function replyLine(entries: readonly TranscriptEntry[], max: number = REP
     // one-line title and a body the lock screen wraps (splitHeadline), so one line was too little.
     const line = proseExcerpt(prose, max);
     if (line === "") continue;
-    return { text: line.length > max ? `${line.slice(0, max).trimEnd()}…` : line, turn: entry.uuid };
+    // No ellipsis: splitHeadline measures what fits and keeps whole sentences, so the text only has
+    // to hold enough of the reply's opening paragraphs to choose from.
+    return { text: line, turn: entry.uuid };
   }
   return null;
 }
@@ -138,13 +140,15 @@ export function memberReplyLine(body: unknown, max: number = REPLY_PEEK_CHARS): 
 }
 
 /**
- * FORK (2026-12-02): the reply's opening prose, line after line, until `max` characters are reached.
+ * FORK (2026-12-02): the reply's opening prose paragraphs, cleaned, until `max` characters are held.
  *
- * Fenced code and Markdown table rows are skipped, and each line loses its markup the way
- * {@link firstProseLine} strips it. A reply that is nothing but a table falls back to that function.
+ * Paragraphs stay apart ("\n\n"): splitHeadline takes the key point from the FIRST one. Fenced code
+ * and Markdown table rows are dropped, and so is a lead-in line ending in a colon, which only
+ * introduces the table or list that follows. Each line loses its markup as in {@link firstProseLine}.
+ * A reply that is nothing but a table falls back to that function.
  */
 export function proseExcerpt(text: string, max: number = REPLY_PEEK_CHARS): string {
-  const out: string[] = [];
+  const paragraphs: string[][] = [[]];
   let length = 0;
   let fenced = false;
   for (const raw of text.split("\n")) {
@@ -152,37 +156,117 @@ export function proseExcerpt(text: string, max: number = REPLY_PEEK_CHARS): stri
       fenced = !fenced;
       continue;
     }
-    if (fenced || TABLE_ROW.test(raw)) continue;
+    if (fenced) continue;
+    if (raw.trim() === "" || TABLE_ROW.test(raw)) {
+      if (paragraphs.at(-1)!.length > 0) paragraphs.push([]);
+      if (length >= max) break;
+      continue;
+    }
     const line = raw.replace(LEADING_MARKUP, "").replace(/[*_`]+/gu, "").trim().replace(/\s+/gu, " ");
     if (line === "" || !/[\p{L}\p{N}]/u.test(line)) continue;
-    out.push(line);
+    if (/[：:]$/u.test(line)) continue;
+    paragraphs.at(-1)!.push(line);
     length += line.length;
-    if (length >= max) break;
   }
-  return out.length > 0 ? out.join(" ") : firstProseLine(text);
+  const joined = paragraphs
+    .filter((p) => p.length > 0)
+    .map((p) => p.join(" "))
+    .join("\n\n");
+  return joined !== "" ? joined : firstProseLine(text);
 }
 
-/** How long a push title may be before it is cut: about one line of a phone's bold title. */
-export const HEADLINE_CHARS = 28;
+/**
+ * How much a phone shows without cutting, in display columns (a CJK character or full-width mark is
+ * two, anything else one). Measured on Simcoe's iPhone lock screen, 2026-12-02: the bold title held
+ * about 30 columns beside the time, and the body four lines of about 38 columns each before iOS added
+ * its own "…". The budgets sit a little under both, so iOS never has to cut.
+ */
+export const TITLE_COLUMNS = 28;
+export const BODY_COLUMNS = 140;
+
+/** Display columns of `text`: two for East Asian wide and full-width characters, one for the rest. */
+export function columns(text: string): number {
+  let width = 0;
+  for (const ch of text) {
+    width += /[\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA000-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]/u.test(ch) ? 2 : 1;
+  }
+  return width;
+}
+
+/** Sentences of a paragraph, each keeping its closing mark. */
+function sentences(paragraph: string): string[] {
+  return (paragraph.match(/[^。！？!?]+(?:[。！？!?]+|$)|[。！？!?]+/gu) ?? []).map((x) => x.trim()).filter((x) => x !== "");
+}
+
+/** Clauses of a sentence, each keeping its trailing comma, colon or semicolon. */
+function clauses(sentence: string): string[] {
+  return (sentence.match(/[^，、；：,;:]+(?:[，、；：,;:]+|$)/gu) ?? []).map((x) => x.trim()).filter((x) => x !== "");
+}
+
+/** Joins pieces, with a space only between two pieces that are not CJK at the seam. */
+function joinPieces(pieces: readonly string[]): string {
+  let out = "";
+  for (const piece of pieces) {
+    if (out === "") out = piece;
+    else out += columns(out.slice(-1)) === 2 || columns(piece.slice(0, 1)) === 2 ? piece : ` ${piece}`;
+  }
+  return out;
+}
+
+/** A title or body must not end on a comma or colon: the pause mark is dropped. */
+function closed(text: string): string {
+  return text.replace(/[，、；：,;:\s]+$/u, "");
+}
 
 /**
- * FORK (2026-12-02): an excerpt as a push's title and body. iOS draws the title on ONE line and cuts
- * the rest, while the body wraps, so the title takes the first short sentence or clause and the body
- * takes what follows. Simcoe: "為什麼只有一行".
- *
- * The title ends at the first sentence mark (。！？!? or a colon) inside {@link HEADLINE_CHARS}; else
- * at the last comma or space inside it; else it is cut there with an ellipsis and the body carries on.
+ * The longest run of whole `pieces` from the start that fits in `budget` columns, and the rest.
+ * When not even the first piece fits it is split into its clauses and tried again; a single clause
+ * wider than the budget is cut at the last space inside it, or at the budget, with no ellipsis.
  */
-export function splitHeadline(text: string, max: number = HEADLINE_CHARS): { title: string; body: string } {
-  const t = text.trim();
-  if (t.length <= max) return { title: t, body: "" };
-  const head = t.slice(0, max + 1);
-  const stop = /[。！？!?：:；;]/u.exec(head);
-  if (stop !== null && stop.index > 0) {
-    const keep = /[。！？!?]/u.test(stop[0]) ? stop[0] : "";
-    return { title: t.slice(0, stop.index) + keep, body: t.slice(stop.index + 1).trim() };
+function fit(pieces: readonly string[], budget: number): { taken: string[]; rest: string[] } {
+  const taken: string[] = [];
+  let i = 0;
+  for (; i < pieces.length; i++) {
+    if (columns(joinPieces([...taken, pieces[i]!])) > budget) break;
+    taken.push(pieces[i]!);
   }
-  const pause = Math.max(head.lastIndexOf("，"), head.lastIndexOf("、"), head.lastIndexOf(", "), head.lastIndexOf(" "));
-  if (pause > max / 3) return { title: t.slice(0, pause).trim(), body: t.slice(pause + 1).trim() };
-  return { title: `${t.slice(0, max).trimEnd()}…`, body: `…${t.slice(max).trimStart()}` };
+  if (taken.length > 0 || i >= pieces.length) return { taken, rest: pieces.slice(i) };
+  const first = pieces[0]!;
+  const parts = clauses(first);
+  if (parts.length > 1) {
+    const inner = fit(parts, budget);
+    return { taken: inner.taken, rest: [joinPieces(inner.rest), ...pieces.slice(1)] };
+  }
+  let cut = 0;
+  let width = 0;
+  for (const ch of first) {
+    width += columns(ch);
+    if (width > budget) break;
+    cut += ch.length;
+  }
+  const space = first.lastIndexOf(" ", cut);
+  if (space > cut / 3) cut = space;
+  return { taken: [first.slice(0, cut).trim()], rest: [first.slice(cut).trim(), ...pieces.slice(1)].filter((x) => x !== "") };
+}
+
+/**
+ * FORK (2026-12-02): a reply as a push's title and body, measured so iOS never has to cut either.
+ * Simcoe: "不要有 ... 應該量好長度讓回覆精簡取重點".
+ *
+ * The key point is the reply's FIRST paragraph (the agents here open with the conclusion). The title
+ * is its first sentence, or as many of that sentence's clauses as fit {@link TITLE_COLUMNS}. The body
+ * is what follows in the same paragraph, whole sentences only, as many as fit {@link BODY_COLUMNS}; a
+ * paragraph that the title used up lends the body the next paragraph's opening instead. Nothing is
+ * ever cut with an ellipsis: a sentence that does not fit is left out.
+ */
+export function splitHeadline(text: string): { title: string; body: string } {
+  const paragraphs = text.split(/\n{2,}/u).map((p) => p.trim()).filter((p) => p !== "");
+  if (paragraphs.length === 0) return { title: "", body: "" };
+  const lead = sentences(paragraphs[0]!);
+  const head = fit(lead.slice(0, 1), TITLE_COLUMNS);
+  const title = closed(joinPieces(head.taken));
+  let rest = [...head.rest, ...lead.slice(1)];
+  if (rest.length === 0 && paragraphs.length > 1) rest = sentences(paragraphs[1]!);
+  const body = closed(joinPieces(fit(rest, BODY_COLUMNS).taken));
+  return { title, body };
 }

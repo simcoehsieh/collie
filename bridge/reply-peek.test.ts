@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { firstProseLine, HEADLINE_CHARS, memberReplyLine, proseExcerpt, splitHeadline, replyFirstLine, replyLine, REPLY_PEEK_CHARS } from "./reply-peek.ts";
+import { BODY_COLUMNS, columns, firstProseLine, memberReplyLine, proseExcerpt, splitHeadline, TITLE_COLUMNS, replyFirstLine, replyLine, REPLY_PEEK_CHARS } from "./reply-peek.ts";
 import type { TranscriptEntry } from "./journal/types.ts";
 
 // The grammar half of the `done` push body. What is pinned here is what the operator sees on a lock
@@ -87,10 +87,11 @@ describe("replyFirstLine", () => {
     expect(replyFirstLine([say("```\n```")])).toBeNull();
   });
 
-  test("clamps to the lock screen's budget and marks the cut", () => {
+  // FORK (2026-12-02): no clamp and no ellipsis here. splitHeadline measures what the phone shows and
+  // keeps whole sentences; an ellipsis here would be the "…" Simcoe asked to be rid of.
+  test("FORK: the excerpt is never cut with an ellipsis", () => {
     const line = replyFirstLine([say("x".repeat(400))]);
-    expect(line).toHaveLength(REPLY_PEEK_CHARS + 1); // the ellipsis
-    expect(line?.endsWith("…")).toBe(true);
+    expect(line).toBe("x".repeat(400));
   });
 
   test("a line at the budget is not marked", () => {
@@ -143,42 +144,47 @@ describe("firstProseLine skips a Markdown table (FORK, 2026-12-02)", () => {
   });
 });
 
-describe("splitHeadline — one-line title, wrapping body (FORK, 2026-12-02)", () => {
-  test("the first clause up to a colon is the title, the rest is the body", () => {
-    expect(splitHeadline("我修好了，也已經部署：以後「完成」的推播會帶出 claude 最後一則回覆的第一句話。")).toEqual({
-      title: "我修好了，也已經部署",
-      body: "以後「完成」的推播會帶出 claude 最後一則回覆的第一句話。",
-    });
+describe("splitHeadline — measured, whole sentences, no ellipsis (FORK, 2026-12-02)", () => {
+  // The reply Simcoe photographed: iOS cut the title and the body, each with its own "…".
+  const photographed =
+    "只有一行，是因為 iPhone 推播的粗體標題只畫一行，多出來的字會被截掉。上一版把整句都放在標題，所以被切了。\n\n現在改成拆開放，已經部署\n\n以上一則回覆為例，會變成";
+
+  test("the title is the clauses of the first sentence that fit; the body is the rest of that paragraph", () => {
+    const { title, body } = splitHeadline(photographed);
+    expect(title).toBe("只有一行");
+    expect(body).toBe("是因為 iPhone 推播的粗體標題只畫一行，多出來的字會被截掉。上一版把整句都放在標題，所以被切了。");
   });
 
-  test("a sentence mark stays on the title", () => {
-    expect(splitHeadline("改好了，也已經部署。之後完成的推播只剩 claude 回覆的第一句話。")).toEqual({
+  test("neither part is wider than its budget, and neither carries an ellipsis", () => {
+    const long = `${"這是一個很長的句子，".repeat(12)}結束。第二句也很長，${"還有更多內容，".repeat(10)}完。`;
+    for (const text of [photographed, long, "一".repeat(200), "word ".repeat(80)]) {
+      const { title, body } = splitHeadline(text);
+      expect(columns(title)).toBeLessThanOrEqual(TITLE_COLUMNS);
+      expect(columns(body)).toBeLessThanOrEqual(BODY_COLUMNS);
+      expect(title + body).not.toContain("…");
+    }
+  });
+
+  test("a sentence that does not fit the body is left out, not cut", () => {
+    const text = `我修好了。${"甲".repeat(30)}。${"乙".repeat(50)}。`;
+    expect(splitHeadline(text)).toEqual({ title: "我修好了。", body: `${"甲".repeat(30)}。` });
+  });
+
+  test("a short first paragraph lends the body the next paragraph's opening", () => {
+    expect(splitHeadline("改好了，也已經部署。\n\n機器名稱已經拿掉。from Meow 拿不掉。")).toEqual({
       title: "改好了，也已經部署。",
-      body: "之後完成的推播只剩 claude 回覆的第一句話。",
+      body: "機器名稱已經拿掉。from Meow 拿不掉。",
     });
   });
 
-  test("a short line is all title", () => {
-    expect(splitHeadline("All 114 tests pass")).toEqual({ title: "All 114 tests pass", body: "" });
-  });
-
-  test("no mark: cut at the last comma inside the width; none at all: an ellipsis on both sides", () => {
-    const comma = splitHeadline("因為 iPhone 推播的粗體標題只顯示一行，超過就截掉所以上一版整句放標題就被切了");
-    expect(comma.title).toBe("因為 iPhone 推播的粗體標題只顯示一行");
-    expect(comma.body).toBe("超過就截掉所以上一版整句放標題就被切了");
-    const solid = splitHeadline("一".repeat(40));
-    expect(solid.title).toBe(`${"一".repeat(HEADLINE_CHARS)}…`);
-    expect(solid.body).toBe(`…${"一".repeat(40 - HEADLINE_CHARS)}`);
+  test("a title never ends on a comma or a colon", () => {
+    expect(splitHeadline("我修好了，也已經部署：以後「完成」的推播會帶出 claude 最後一則回覆的第一句話。").title).toBe("我修好了，也已經部署");
   });
 });
 
-describe("proseExcerpt — the opening lines, not only the first (FORK, 2026-12-02)", () => {
-  test("lines join until the budget, skipping a table and a fence", () => {
-    const text = "改好了。\n\n| a | b |\n|---|---|\n\n```\ncode\n```\n- 機器名稱拿掉了\n- from Meow 拿不掉";
-    expect(proseExcerpt(text, 200)).toBe("改好了。 機器名稱拿掉了 from Meow 拿不掉");
-  });
-
-  test("it stops once the budget is reached", () => {
-    expect(proseExcerpt("第一行\n第二行\n第三行", 6)).toBe("第一行 第二行");
+describe("proseExcerpt — paragraphs kept, tables, fences and lead-ins dropped (FORK, 2026-12-02)", () => {
+  test("a lead-in ending in a colon goes with the table it introduces", () => {
+    const text = "改好了。\n\n以上一則為例，會變成：\n| a | b |\n|---|---|\n\n```\ncode\n```\n- 機器名稱拿掉了";
+    expect(proseExcerpt(text, 600)).toBe("改好了。\n\n機器名稱拿掉了");
   });
 });

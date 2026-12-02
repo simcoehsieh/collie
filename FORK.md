@@ -583,7 +583,10 @@ body (`FORK_PUSH_LINE_AS_TITLE_ON`), and no push names the machine in its body
 (`FORK_PUSH_HOST_PREFIX_ON = false`; `host` still rides the payload). An empty title is not an option:
 iOS writes "Meow" there. Pinned in `bridge/notifications.test.ts` and `bridge/crew/notify.test.ts`.
 
-Later the same day ("為什麼只有一行"): iOS draws the title on one line, so the line is split —
-`splitHeadline` (bridge/reply-peek.ts) puts the first clause, up to a sentence mark or colon inside
-28 characters, in the title and the rest in the body, which wraps. The excerpt is the reply's opening
-lines up to 160 characters (`proseExcerpt`, tables and fences skipped), not only its first line.
+Later the same day ("為什麼只有一行", then "不要有 ... 應該量好長度讓回覆精簡取重點"): the push is
+MEASURED, never cut. `splitHeadline` (bridge/reply-peek.ts) counts display columns (CJK = 2): the title
+is the reply's first sentence, or as many of its clauses as fit `TITLE_COLUMNS` (28); the body is the
+rest of the FIRST paragraph, whole sentences only, within `BODY_COLUMNS` (140) — a sentence that does
+not fit is left out. Both budgets come from a photo of the lock screen (title ~30 columns beside the
+time, body 4 lines of ~38). `proseExcerpt` keeps paragraphs and drops tables, fences and lead-in lines
+ending in a colon. No "…" anywhere.
