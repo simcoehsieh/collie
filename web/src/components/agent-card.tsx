@@ -16,7 +16,7 @@ import { PaneHint } from "@/components/pane-hint";
 import { PaneBadge } from "@/components/pane-badge";
 import { BranchLabel } from "@/components/ui/branch-label";
 import { timeAgoShort } from "@/lib/format";
-import { FORK_BRANCH_LABEL_ON } from "@/lib/fork-shape";
+import { FORK_BRANCH_LABEL_ON, FORK_ROW_HOST_ON } from "@/lib/fork-shape";
 import { MatchText } from "@/components/ui/match-text";
 import { viaLabelKey, type PaneMatch } from "@/lib/pane-filter";
 import { paneGitHead } from "@/lib/git-head";
@@ -602,7 +602,7 @@ function AgentCardImpl({
               cache={agent.cache}
               session={agent.session}
               plainHost
-              hostInHeading={desktopGroup}
+              hostInHeading={desktopGroup || !FORK_ROW_HOST_ON}
               className="ml-auto self-baseline"
             />
             {desktopGroup && cornerDot && (

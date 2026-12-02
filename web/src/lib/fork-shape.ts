@@ -115,3 +115,9 @@ export const FORK_ZOOM_PILL_CHOICE_ON: boolean = import.meta.env.MODE === "test"
 // the one-tap pane header, the tab row's dashed "+"). Off here, the phone keeps the 30px rows and the
 // header's second line. Tests run with upstream's rows.
 export const FORK_PHONE_ROWS_ON: boolean = import.meta.env.MODE === "test";
+
+// FORK: NO MACHINE NAME ON A DASHBOARD ROW (2026-12-02). Since 2026-11-30 every pane this install shows
+// lives on one crew member, so every row ended in the same "⊟ peiyudemac-mini…" and the operator asked for
+// it gone. Off here, the dashboard row draws no host chip; the cache reading keeps its place. The pane
+// header, the action sheets and the write surfaces still name the machine. Tests run with upstream's row.
+export const FORK_ROW_HOST_ON: boolean = import.meta.env.MODE === "test";

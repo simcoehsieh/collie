@@ -13,6 +13,7 @@ stays true).
 
 ## On top of 1.30.1
 
+- A dashboard row no longer ends in the machine name (`⊟ peiyudemac-mini…`): every pane shown lives on one crew member, so it said the same thing on every row. The cache reading keeps its place; the pane header and the write sheets still name the machine (`FORK_ROW_HOST_ON`).
 - A member's "needs you" push has its Yes/No buttons again: the lead reads the member's screen through the crew link before it sends.
 - A "done" push is the key point of the agent's reply, measured to fit the lock screen with no "…": the first sentence (or clauses) as the title, the rest of the first paragraph, in whole sentences, as the body; the pane address and the machine name (`peiyudemac-mini-hc ·`) are gone from every push.
 - A member's "is done" push carries the agent's own first line again. Since the panes moved to herdr-core every push is a member's, and the lead pushed those with the address only; it now reads the line through the crew link (`pane/<id>/history`). The line also skips a leading Markdown table, so a "table first" reply shows its first sentence, not the header row.

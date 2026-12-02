@@ -595,3 +595,12 @@ The Yes/No buttons on a member's `blocked` push were lost the same way (2026-12-
 `PeerNotifierDeps.peek` now reads the member's screen through `CrewLead.forward` on `pane/<id>?lines=60`
 and runs `peekBinaryPrompt` on it. The tap needs nothing new: the worker's keys already carry `host`,
 and the member's prompt binding refuses a dialog that changed. Pinned in `bridge/crew/notify.test.ts`.
+
+## No machine name on a dashboard row (2026-12-02)
+
+Since 2026-11-30 every pane this install shows lives on the herdr-core member, so every dashboard row
+ended in the same `⊟ peiyudemac-mini…`. The operator asked for it gone. `FORK_ROW_HOST_ON` in
+`lib/fork-shape.ts` is off here; `agent-card.tsx` then passes `hostInHeading` to `PaneMeta`, which drops
+the host chip and keeps the cache reading. The pane header, the action sheets and the composer still name
+the machine, because those are the places a write needs its target. Pinned by
+`agent-card.fork-row-host.test.tsx`.
