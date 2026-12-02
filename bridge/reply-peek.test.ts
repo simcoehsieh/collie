@@ -188,3 +188,17 @@ describe("proseExcerpt — paragraphs kept, tables, fences and lead-ins dropped 
     expect(proseExcerpt(text, 600)).toBe("改好了。\n\n機器名稱拿掉了");
   });
 });
+
+describe("splitHeadline — a half-width mark inside a word is not a pause (FORK, 2026-12-02)", () => {
+  test("a time, a number and a ratio stay whole", () => {
+    expect(splitHeadline("Codex 16:06 用完額度後停下，研究已經全部推上 origin，本機和 origin 現在一致。")).toEqual({
+      title: "Codex 16:06 用完額度後停下",
+      body: "研究已經全部推上 origin，本機和 origin 現在一致。",
+    });
+    expect(splitHeadline("共 12,345 筆資料全部比對完成，沒有任何差異也沒有遺漏，報告已經寫好。").title).toBe("共 12,345 筆資料全部比對完成");
+  });
+
+  test("a half-width colon followed by a space still ends a clause", () => {
+    expect(splitHeadline("Done: all 114 tests pass and the build is green again after the fix").title).toBe("Done");
+  });
+});

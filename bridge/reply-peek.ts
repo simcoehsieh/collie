@@ -200,7 +200,12 @@ function sentences(paragraph: string): string[] {
 
 /** Clauses of a sentence, each keeping its trailing comma, colon or semicolon. */
 function clauses(sentence: string): string[] {
-  return (sentence.match(/[^，、；：,;:]+(?:[，、；：,;:]+|$)/gu) ?? []).map((x) => x.trim()).filter((x) => x !== "");
+  // A full-width mark always ends a clause. A half-width one only when a space or the end follows it:
+  // "16:06", "1,000" and "a;b" are one word, and splitting them put "Codex 16" in a title and "06 用完…"
+  // in the body (2026-12-02).
+  return (sentence.match(/(?:[^，、；：,;:]|[,;:](?!\s|$))+(?:[，、；：]+|[,;:]+(?=\s|$)|$)/gu) ?? [])
+    .map((x) => x.trim())
+    .filter((x) => x !== "");
 }
 
 /** Joins pieces, with a space only between two pieces that are not CJK at the seam. */
@@ -227,7 +232,8 @@ function fit(pieces: readonly string[], budget: number): { taken: string[]; rest
   const taken: string[] = [];
   let i = 0;
   for (; i < pieces.length; i++) {
-    if (columns(joinPieces([...taken, pieces[i]!])) > budget) break;
+    // Measured as shown: a trailing pause mark is dropped by `closed`, so it does not count.
+    if (columns(closed(joinPieces([...taken, pieces[i]!]))) > budget) break;
     taken.push(pieces[i]!);
   }
   if (taken.length > 0 || i >= pieces.length) return { taken, rest: pieces.slice(i) };
