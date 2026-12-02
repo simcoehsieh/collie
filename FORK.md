@@ -582,3 +582,8 @@ Same day, Simcoe's pick: a `done` push with a line shows ONLY that line, as the 
 body (`FORK_PUSH_LINE_AS_TITLE_ON`), and no push names the machine in its body
 (`FORK_PUSH_HOST_PREFIX_ON = false`; `host` still rides the payload). An empty title is not an option:
 iOS writes "Meow" there. Pinned in `bridge/notifications.test.ts` and `bridge/crew/notify.test.ts`.
+
+Later the same day ("為什麼只有一行"): iOS draws the title on one line, so the line is split —
+`splitHeadline` (bridge/reply-peek.ts) puts the first clause, up to a sentence mark or colon inside
+28 characters, in the title and the rest in the body, which wraps. The excerpt is the reply's opening
+lines up to 160 characters (`proseExcerpt`, tables and fences skipped), not only its first line.

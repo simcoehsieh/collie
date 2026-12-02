@@ -992,6 +992,18 @@ describe("makeNotifySink — the reply's first line", () => {
     expect(push.sent[0]!.host).toBe("attic");
   });
 
+  test("FORK: a long line splits into a one-line title and a body that wraps (2026-12-02)", async () => {
+    const push = new RecordingPush();
+    const sink = makeNotifySink(push, { isMuted: () => false }, "collie:herd", {}, undefined, async () => ({
+      text: "我修好了，也已經部署：以後「完成」的推播會帶出 claude 最後一則回覆的第一句話。",
+      turn: "t1",
+    }));
+    sink.render(done);
+    await flush();
+    expect(push.sent[0]!.title).toBe("我修好了，也已經部署");
+    expect(push.sent[0]!.body).toBe("以後「完成」的推播會帶出 claude 最後一則回覆的第一句話。");
+  });
+
   test("no line, a peek that throws, a blocked alert and a digest all send the body they always had", async () => {
     const push = new RecordingPush();
     let peeks = 0;

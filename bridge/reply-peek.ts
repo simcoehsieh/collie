@@ -24,7 +24,7 @@ import type { TranscriptEntry } from "./journal/types.ts";
  * the budget is the SCREEN's and not the transport's. 120 characters is about two lines at a phone's
  * body size, which is what an operator reads without unlocking.
  */
-export const REPLY_PEEK_CHARS = 120;
+export const REPLY_PEEK_CHARS = 160;
 
 /** Markdown furniture that carries no words: a heading's hashes, a bullet, a quote, emphasis runs. */
 const LEADING_MARKUP = /^[#>\s]*(?:[-*+]\s+|\d+[.)]\s+)?/u;
@@ -101,7 +101,9 @@ export function replyLine(entries: readonly TranscriptEntry[], max: number = REP
       .filter((part) => part.kind === "text")
       .map((part) => part.text)
       .join("\n");
-    const line = firstProseLine(prose);
+    // FORK (2026-12-02): the opening LINES, not the opening line — the push splits them into a
+    // one-line title and a body the lock screen wraps (splitHeadline), so one line was too little.
+    const line = proseExcerpt(prose, max);
     if (line === "") continue;
     return { text: line.length > max ? `${line.slice(0, max).trimEnd()}…` : line, turn: entry.uuid };
   }
@@ -133,4 +135,54 @@ export function memberReplyLine(body: unknown, max: number = REPLY_PEEK_CHARS): 
     entries.push({ ...(raw as TranscriptEntry), parts });
   }
   return replyLine(entries, max);
+}
+
+/**
+ * FORK (2026-12-02): the reply's opening prose, line after line, until `max` characters are reached.
+ *
+ * Fenced code and Markdown table rows are skipped, and each line loses its markup the way
+ * {@link firstProseLine} strips it. A reply that is nothing but a table falls back to that function.
+ */
+export function proseExcerpt(text: string, max: number = REPLY_PEEK_CHARS): string {
+  const out: string[] = [];
+  let length = 0;
+  let fenced = false;
+  for (const raw of text.split("\n")) {
+    if (/^\s*(?:```|~~~)/u.test(raw)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced || TABLE_ROW.test(raw)) continue;
+    const line = raw.replace(LEADING_MARKUP, "").replace(/[*_`]+/gu, "").trim().replace(/\s+/gu, " ");
+    if (line === "" || !/[\p{L}\p{N}]/u.test(line)) continue;
+    out.push(line);
+    length += line.length;
+    if (length >= max) break;
+  }
+  return out.length > 0 ? out.join(" ") : firstProseLine(text);
+}
+
+/** How long a push title may be before it is cut: about one line of a phone's bold title. */
+export const HEADLINE_CHARS = 28;
+
+/**
+ * FORK (2026-12-02): an excerpt as a push's title and body. iOS draws the title on ONE line and cuts
+ * the rest, while the body wraps, so the title takes the first short sentence or clause and the body
+ * takes what follows. Simcoe: "為什麼只有一行".
+ *
+ * The title ends at the first sentence mark (。！？!? or a colon) inside {@link HEADLINE_CHARS}; else
+ * at the last comma or space inside it; else it is cut there with an ellipsis and the body carries on.
+ */
+export function splitHeadline(text: string, max: number = HEADLINE_CHARS): { title: string; body: string } {
+  const t = text.trim();
+  if (t.length <= max) return { title: t, body: "" };
+  const head = t.slice(0, max + 1);
+  const stop = /[。！？!?：:；;]/u.exec(head);
+  if (stop !== null && stop.index > 0) {
+    const keep = /[。！？!?]/u.test(stop[0]) ? stop[0] : "";
+    return { title: t.slice(0, stop.index) + keep, body: t.slice(stop.index + 1).trim() };
+  }
+  const pause = Math.max(head.lastIndexOf("，"), head.lastIndexOf("、"), head.lastIndexOf(", "), head.lastIndexOf(" "));
+  if (pause > max / 3) return { title: t.slice(0, pause).trim(), body: t.slice(pause + 1).trim() };
+  return { title: `${t.slice(0, max).trimEnd()}…`, body: `…${t.slice(max).trimStart()}` };
 }

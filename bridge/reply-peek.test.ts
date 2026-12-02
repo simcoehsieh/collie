@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { firstProseLine, memberReplyLine, replyFirstLine, replyLine, REPLY_PEEK_CHARS } from "./reply-peek.ts";
+import { firstProseLine, HEADLINE_CHARS, memberReplyLine, proseExcerpt, splitHeadline, replyFirstLine, replyLine, REPLY_PEEK_CHARS } from "./reply-peek.ts";
 import type { TranscriptEntry } from "./journal/types.ts";
 
 // The grammar half of the `done` push body. What is pinned here is what the operator sees on a lock
@@ -117,7 +117,7 @@ describe("memberReplyLine — a member's history answer, read through the crew l
 
   test("an available page gives the newest assistant turn's opening line", () => {
     const body = { paneId: "t1", available: true, entries: [turn("u1", "user", "run the tests"), turn("a1", "assistant", "All 114 tests pass\nDetails below.")], hasMore: false, total: 2, fileTruncated: false };
-    expect(memberReplyLine(body)).toEqual({ text: "All 114 tests pass", turn: "a1" });
+    expect(memberReplyLine(body)).toEqual({ text: "All 114 tests pass Details below.", turn: "a1" });
   });
 
   test("an unavailable page, a non-object and a page without entries are null", () => {
@@ -140,5 +140,45 @@ describe("firstProseLine skips a Markdown table (FORK, 2026-12-02)", () => {
 
   test("a reply that is only a table still says something: its header row", () => {
     expect(firstProseLine("| 項目 | 結果 |\n|---|---|")).toBe("項目 | 結果");
+  });
+});
+
+describe("splitHeadline — one-line title, wrapping body (FORK, 2026-12-02)", () => {
+  test("the first clause up to a colon is the title, the rest is the body", () => {
+    expect(splitHeadline("我修好了，也已經部署：以後「完成」的推播會帶出 claude 最後一則回覆的第一句話。")).toEqual({
+      title: "我修好了，也已經部署",
+      body: "以後「完成」的推播會帶出 claude 最後一則回覆的第一句話。",
+    });
+  });
+
+  test("a sentence mark stays on the title", () => {
+    expect(splitHeadline("改好了，也已經部署。之後完成的推播只剩 claude 回覆的第一句話。")).toEqual({
+      title: "改好了，也已經部署。",
+      body: "之後完成的推播只剩 claude 回覆的第一句話。",
+    });
+  });
+
+  test("a short line is all title", () => {
+    expect(splitHeadline("All 114 tests pass")).toEqual({ title: "All 114 tests pass", body: "" });
+  });
+
+  test("no mark: cut at the last comma inside the width; none at all: an ellipsis on both sides", () => {
+    const comma = splitHeadline("因為 iPhone 推播的粗體標題只顯示一行，超過就截掉所以上一版整句放標題就被切了");
+    expect(comma.title).toBe("因為 iPhone 推播的粗體標題只顯示一行");
+    expect(comma.body).toBe("超過就截掉所以上一版整句放標題就被切了");
+    const solid = splitHeadline("一".repeat(40));
+    expect(solid.title).toBe(`${"一".repeat(HEADLINE_CHARS)}…`);
+    expect(solid.body).toBe(`…${"一".repeat(40 - HEADLINE_CHARS)}`);
+  });
+});
+
+describe("proseExcerpt — the opening lines, not only the first (FORK, 2026-12-02)", () => {
+  test("lines join until the budget, skipping a table and a fence", () => {
+    const text = "改好了。\n\n| a | b |\n|---|---|\n\n```\ncode\n```\n- 機器名稱拿掉了\n- from Meow 拿不掉";
+    expect(proseExcerpt(text, 200)).toBe("改好了。 機器名稱拿掉了 from Meow 拿不掉");
+  });
+
+  test("it stops once the budget is reached", () => {
+    expect(proseExcerpt("第一行\n第二行\n第三行", 6)).toBe("第一行 第二行");
   });
 });

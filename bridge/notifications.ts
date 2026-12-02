@@ -3,7 +3,7 @@ import type { BinaryPromptPeek } from "./prompt-peek.ts";
 import { pushName, stripControlChars } from "./push-name.ts";
 import { pushTitle, type PushTitleCode, type PushTitleDetail } from "./push-titles.ts";
 import { paneTopic, YES_NO_ACTIONS, type PushMessage } from "./push.ts";
-import type { ReplyLine } from "./reply-peek.ts";
+import { splitHeadline, type ReplyLine } from "./reply-peek.ts";
 import type { AgentStatus, AgentView, AskPushText } from "./types.ts";
 
 // A notification shouldn't be fire-and-forget. This coordinator gives every blocked/done alert a
@@ -236,10 +236,12 @@ export function makeNotifySink(
         // the words. A long line is cut by iOS at the title's width — the operator chose that over a
         // second line.
         if (line !== null && FORK_PUSH_LINE_AS_TITLE_ON) {
-          msg.title = line;
+          // The title is one line on iOS, the body wraps: the first clause leads, the rest follows.
+          const { title, body } = splitHeadline(line);
+          msg.title = title;
           delete msg.titleCode;
           delete msg.titleDetail;
-          msg.body = "";
+          msg.body = body;
         } else if (line !== null && s.bodyLead !== undefined) {
           msg.title = s.agent === undefined ? s.bodyLead : `${s.bodyLead} · ${s.agent}`;
           // The title is no longer the catalogue's sentence, so the code that would let the
