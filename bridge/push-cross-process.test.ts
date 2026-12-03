@@ -108,12 +108,13 @@ describe("a device's pairing ending retires its push subscriptions", () => {
   });
 
   test("two Access browsers for one account can have different session expiries", async () => {
-    const cfg = await tempCfg();
+    const cfg = { ...(await tempCfg()), accessTeam: "team", accessAud: ["aud"], deviceAllowlist: [] };
     const { push, sent } = bridge(cfg);
     const device = "Cloudflare Access · reader@example.com";
-    await push.addSubscription(sub("https://old.invalid/x"), { device, accessExpiresAt: 100 });
-    await push.addSubscription(sub("https://active.invalid/x"), { device, accessExpiresAt: 300 });
-    push.setDeviceCheck((_label, expiresAt) => expiresAt !== undefined && expiresAt <= 200);
+    const accessUser = "reader@example.com";
+    await push.addSubscription(sub("https://old.invalid/x"), { device, accessUser, accessExpiresAt: Date.now() - 1 });
+    await push.addSubscription(sub("https://active.invalid/x"), { device, accessUser, accessExpiresAt: Date.now() + 60_000 });
+    push.setDeviceCheck(() => false);
     await push.notify("hi", "there");
     expect(sent).toEqual(["https://active.invalid/x"]);
   });
@@ -123,6 +124,6 @@ describe("a device's pairing ending retires its push subscriptions", () => {
     const src = await readFile(join(import.meta.dir, "server.ts"), "utf8");
     const forget = src.slice(src.indexOf("const forgetDevice = async"), src.indexOf("const forgetDevice = async") + 900);
     expect(forget).toContain("await push.forgetDevice(label);");
-    expect(src).toContain("push.setDeviceCheck((label, accessExpiresAt) => {");
+    expect(src).toContain("push.setDeviceCheck((label) => {");
   });
 });

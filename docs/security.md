@@ -29,6 +29,11 @@ Access login. Previously paired browsers keep their device labels. Revoke public
 Cloudflare Access. Set the switch to `0` and restart to require pairing again. The local CLI and
 crew use their existing credentials.
 
+With the Access gate on (`COLLIE_ACCESS_TEAM` or `COLLIE_ACCESS_AUD` set), a push subscription is
+bound to the Access account and session of the browser that registered it. Collie sends no push to a
+subscription with no binding, with an ended session, or whose account left `COLLIE_DEVICE_ALLOWLIST`.
+The subscription stays on file, and the next app open through Access binds it again.
+
 With the default settings, pairing is always on, and reads need the pairing token as well as writes. Until a device is
 paired, Collie answers every phone and browser with `403 device not paired`. Open Collie on the
 phone first, in the home screen app, because that app keeps its own storage, separate from Safari.

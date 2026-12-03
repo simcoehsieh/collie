@@ -2015,10 +2015,12 @@ export function startServer(opts: {
   // has not looked at yet) is caught at the next send: a row whose device the registry no longer
   // admits is dropped before it is sent to. An unreadable registry drops nothing.
   if (pairing !== undefined) {
-    push.setDeviceCheck((label, accessExpiresAt) => {
-      if (accessExpiresAt !== undefined) {
-        return !cfg.accessReplacesPairing || accessExpiresAt <= Date.now() ||
-          !cfg.deviceAllowlist.some((email) => accessLabel(email) === label);
+    push.setDeviceCheck((label) => {
+      // FORK: a label an Access login stood in for is gone when that stand-in is. Its session ending
+      // is not this check's: Push withholds the row and keeps it, so the next open rebinds it
+      // (`accessWithholdReason`, bridge/push.ts).
+      if (label.startsWith(ACCESS_LABEL_PREFIX)) {
+        return !cfg.accessReplacesPairing || !cfg.deviceAllowlist.some((email) => accessLabel(email) === label);
       }
       try {
         const device = pairing.registry().devices.find((d) => d.label === label);
@@ -4781,13 +4783,15 @@ export function startServer(opts: {
         // The device comes from the bearer token, never from the body: it is what joins this row
         // to the same device's polls (bridge/push.ts § the three rules), and a body could name any.
         const label = pairedLabel(req, pairingGate);
+        // FORK (2026-12-03): the row is bound to the Access session this request proved, whichever
+        // way the device was identified. A row with no binding gets no push while Access is on.
         const accessUser = accessGate?.verifiedUser(req);
-        const accessExpiresAt = accessUser && label === accessLabel(accessUser.email) ? accessUser.expiresAt : undefined;
         const ack = await push.addSubscription(body, {
           replaces: supersededEndpoint(body),
           userAgent: req.headers.get("user-agent") ?? undefined,
           device: label ?? undefined,
-          accessExpiresAt,
+          accessUser: accessUser?.email,
+          accessExpiresAt: accessUser?.expiresAt,
           closesOwn: asJsonRecord(body)?.closesOwn === true,
           badges: subscribeBadges(body),
         });
@@ -11252,8 +11256,10 @@ export function localKeyRefusal(): Response {
   return jsonError(apiError("local.no_text"), 403, null);
 }
 
+const ACCESS_LABEL_PREFIX = "Cloudflare Access · ";
+
 function accessLabel(email: string): string {
-  return `Cloudflare Access · ${email}`;
+  return `${ACCESS_LABEL_PREFIX}${email}`;
 }
 
 /**

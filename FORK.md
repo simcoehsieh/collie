@@ -604,3 +604,18 @@ ended in the same `⊟ peiyudemac-mini…`. The operator asked for it gone. `FOR
 the host chip and keeps the cache reading. The pane header, the action sheets and the composer still name
 the machine, because those are the places a write needs its target. Pinned by
 `agent-card.fork-row-host.test.tsx`.
+
+## A push needs a live Access binding (2026-12-03)
+
+Meow's access review (Alfred `meow:access-review:2026-12-01`) found three old subscriptions with no
+Access expiry: two with no device label, one on an old pairing label. They kept getting reply
+previews after the browser left Access. `/api/subscribe` now stores the verified Access account and
+token `exp` on every row (`StoredSubscription.accessUser` / `accessExpiresAt`), whatever label the
+device has. `Push.deliver` is the one place every send path ends (render, held render sent late,
+clear, burst, machine, update, `collie push test`), and it asks `accessWithholdReason` (bridge/push.ts)
+at send time: with `COLLIE_ACCESS_TEAM` or `COLLIE_ACCESS_AUD` set, a row with no binding, an ended
+session or an account off `COLLIE_DEVICE_ALLOWLIST` gets nothing, not a blank push (every push must
+show a notification on iOS). The row stays on file; `usePushSetup` re-registers on every app open, which
+binds it again. The device check (`setDeviceCheck`) is back to a label-only question: an Access label
+is gone when its email leaves the allowlist or the switch is off. Pinned in
+`bridge/push-access-binding.test.ts`.

@@ -3,6 +3,7 @@ import { readFileSync, statSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { accessGateRequested } from "./access-jwt.ts";
 import type { Config } from "./config.ts";
 import { withFileLock } from "./file-lock.ts";
 import type { BinaryPromptPeek } from "./prompt-peek.ts";
@@ -32,6 +33,13 @@ export type PushSubscription = { endpoint: string; keys: { p256dh: string; auth:
  * extra field there is a wire change nobody asked for.
  */
 export interface StoredSubscription extends PushSubscription {
+  /**
+   * FORK (2026-12-03): the Cloudflare Access account of the request that registered this row, read
+   * off the verified `Cf-Access-Jwt-Assertion` and never off a header or the body. With
+   * {@link accessExpiresAt}, the binding {@link accessWithholdReason} asks for before every send.
+   */
+  accessUser?: string;
+  /** When that request's Access session ends (the token's `exp`, epoch ms). */
   accessExpiresAt?: number;
   /** When this endpoint was FIRST seen. Preserved across a re-subscribe of the same endpoint —
    *  "since when has this device been subscribed" is the question it answers, not "when last". */
@@ -64,6 +72,9 @@ export interface StoredSubscription extends PushSubscription {
 
 /** What a registration knows about itself beyond the subscription — see {@link Push.addSubscription}. */
 export interface SubscriptionMeta {
+  /** The verified Access account of the registering request ({@link StoredSubscription.accessUser}). */
+  accessUser?: string;
+  /** When its Access session ends ({@link StoredSubscription.accessExpiresAt}). */
   accessExpiresAt?: number;
   /**
    * An endpoint this registration SUPERSEDES: the one the same device last registered with. A
@@ -148,6 +159,7 @@ function coerceStored(v: JsonValue | undefined): StoredSubscription | null {
     endpoint: o.endpoint,
     keys: { p256dh: keys.p256dh, auth: keys.auth },
   };
+  if (typeof o.accessUser === "string" && o.accessUser !== "") row.accessUser = o.accessUser;
   if (typeof o.accessExpiresAt === "number") row.accessExpiresAt = o.accessExpiresAt;
   if (typeof o.createdAt === "string") row.createdAt = o.createdAt;
   if (typeof o.userAgent === "string") row.userAgent = o.userAgent.slice(0, USER_AGENT_MAX);
@@ -578,6 +590,31 @@ function clearDelivery(
   };
 }
 
+/**
+ * FORK (2026-12-03, Meow access review `meow:access-review:2026-12-01`): why a row gets nothing at
+ * all, or null when it may be sent to. Off (null for every row) unless the operator asked for the
+ * Cloudflare Access gate; then a row must carry the Access account and session expiry of the request
+ * that registered it ({@link StoredSubscription.accessUser}), that session must not have ended, and
+ * the account must still be on `COLLIE_DEVICE_ALLOWLIST` when one is set.
+ *
+ * Without this a phone signed out of Access, a row registered before the binding existed, or one
+ * whose account was taken off the allowlist kept receiving notification previews. Nothing is sent
+ * instead of a blank push: every push this fork sends must show a notification (iOS), so a
+ * content-free one would be a notification about nothing. The row stays on file, and the page
+ * re-registers it on its next open through Access (`usePushSetup`), which binds it again.
+ */
+export function accessWithholdReason(
+  sub: Pick<StoredSubscription, "accessUser" | "accessExpiresAt">,
+  cfg: Pick<Config, "accessTeam" | "accessAud" | "deviceAllowlist">,
+  now: number,
+): string | null {
+  if (!accessGateRequested(cfg)) return null;
+  if (sub.accessUser === undefined || sub.accessExpiresAt === undefined) return "no Access binding";
+  if (sub.accessExpiresAt <= now) return "Access session ended";
+  if (cfg.deviceAllowlist.length > 0 && !cfg.deviceAllowlist.includes(sub.accessUser)) return "Access account not allowed";
+  return null;
+}
+
 export class Push {
   private lib: WebPushModule | null = null;
   private subs = new Map<string, StoredSubscription>();
@@ -625,7 +662,7 @@ export class Push {
   /** The file's stat when this instance last read or wrote it; a different one is someone else's write. */
   private diskStamp: string | null = null;
   /** Answers whether a pairing label no longer names a live device (revoked, expired). Unset: none is. */
-  private deviceGone: ((label: string, accessExpiresAt?: number) => boolean) | null = null;
+  private deviceGone: ((label: string) => boolean) | null = null;
   private writeSeq = 0;
 
   constructor(
@@ -694,7 +731,12 @@ export class Push {
     // re-registered by an older page, or by a request no device token resolved, goes back to
     // getting every push.
     if (meta.device !== undefined && meta.device !== "") row.device = meta.device;
-    if (meta.accessExpiresAt !== undefined) row.accessExpiresAt = meta.accessExpiresAt;
+    // FORK: the Access binding is what THIS registration proved, never carried over either: a
+    // re-register without a verified Access session leaves the row unbound, and so withheld.
+    if (meta.accessUser !== undefined && meta.accessUser !== "" && meta.accessExpiresAt !== undefined) {
+      row.accessUser = meta.accessUser;
+      row.accessExpiresAt = meta.accessExpiresAt;
+    }
     if (meta.closesOwn === true && row.device !== undefined) row.closesOwn = true;
     if (meta.badges !== undefined) row.badges = meta.badges;
     this.subs.set(sub.endpoint, row);
@@ -1113,11 +1155,26 @@ export class Push {
   }
 
   /** Deliver each body to its subscription, then prune and evict from what came back. */
-  private async deliver(deliveries: readonly Delivery[]): Promise<void> {
-    if (!this.enabled || deliveries.length === 0) return;
-    const dead: string[] = [];
+  private async deliver(all: readonly Delivery[]): Promise<void> {
+    if (!this.enabled || all.length === 0) return;
+    // FORK (2026-12-03): every send path ends here (render, late render, clear, burst, machine,
+    // update, test), so this is the one place a row without a live Access binding is stopped. It is
+    // checked now, at the send, not when the push was queued or held: a session can end in between.
+    const now = this.clock.now();
+    const withheld: string[] = [];
     // Serialised per device now, before anything is awaited, so an owed count is taken exactly once.
-    const sends = deliveries.map((d) => ({ ...d, payload: this.payloadFor(d.sub.endpoint, d.body, d.names) }));
+    const sends: { sub: StoredSubscription; options: SendOptions; payload: string }[] = [];
+    for (const d of all) {
+      const why = accessWithholdReason(d.sub, this.cfg, now);
+      if (why !== null) {
+        withheld.push(`${deviceName(d.sub)} withheld (${why})`);
+        continue;
+      }
+      sends.push({ sub: d.sub, options: d.options, payload: this.payloadFor(d.sub.endpoint, d.body, d.names) });
+    }
+    if (withheld.length > 0) console.log(`[push] ${withheld.join(", ")}`);
+    if (sends.length === 0) return;
+    const dead: string[] = [];
     // One entry per subscription attempted this round, so the eviction pass below can ask which
     // push services proved themselves healthy before it holds a failure against any one device.
     const results = await Promise.all(
@@ -1250,7 +1307,7 @@ export class Push {
    * FORK: who decides that a device's pairing is gone (server.ts, over the paired-device registry). A row
    * labelled with such a device is dropped before the next send, as `forgetDevice` drops it on a revoke.
    */
-  setDeviceCheck(gone: (label: string, accessExpiresAt?: number) => boolean): void {
+  setDeviceCheck(gone: (label: string) => boolean): void {
     this.deviceGone = gone;
   }
 
@@ -1275,7 +1332,7 @@ export class Push {
     if (gone === null) return;
     let removed = false;
     for (const row of this.subs.values()) {
-      if (row.device === undefined || !gone(row.device, row.accessExpiresAt)) continue;
+      if (row.device === undefined || !gone(row.device)) continue;
       this.drop(row.endpoint);
       removed = true;
     }
