@@ -190,6 +190,15 @@ export const CONFIG_SETTINGS: readonly ConfigSetting[] = [
     configField: "notifyDelayMs",
   },
   {
+    key: "push_words",
+    env: "COLLIE_PUSH_WORDS",
+    section: "bridge",
+    kind: "bool",
+    default: true,
+    doc: "Let a push say what a blocked agent waits on, in the agent's own words from its session log, masked. Off here wins over the switch in Settings.",
+    configField: "pushWords",
+  },
+  {
     key: "task_run_level",
     env: "COLLIE_TASK_RUN_LEVEL",
     section: "bridge",
@@ -223,7 +232,7 @@ export const CONFIG_SETTINGS: readonly ConfigSetting[] = [
     section: "bridge",
     kind: "bool",
     default: true,
-    doc: "Front every running space this collie discovers, not only the primary one.",
+    doc: "Front every running group this collie discovers, not only the primary one.",
     configField: "multiSession",
   },
   {
@@ -263,6 +272,15 @@ export const CONFIG_SETTINGS: readonly ConfigSetting[] = [
     configField: "walky",
   },
   {
+    key: "door",
+    env: "COLLIE_DOOR",
+    section: "bridge",
+    kind: "bool",
+    default: true,
+    doc: "Experimental: off locks the local door shut, so it never opens and `collie door on` says so. On turns nothing on: the door is off until `collie door on`. Read at start.",
+    configField: "doorAllowed",
+  },
+  {
     key: "walky_pair_limit",
     env: "COLLIE_WALKY_PAIR_LIMIT",
     section: "bridge",
@@ -280,7 +298,7 @@ export const CONFIG_SETTINGS: readonly ConfigSetting[] = [
     kind: "flags",
     default: "on",
     values: ACCOUNT_WINDOW_HARNESSES,
-    doc: "Show the 5-hour and 7-day windows. on = claude and codex, off = none, all = every source, or name harnesses (claude, codex, opencode, grok). Claude reads your login on this machine and asks api.anthropic.com; opencode and grok are unverified and off unless named.",
+    doc: "Read Codex's 5-hour and 7-day windows from its own session files: on or all = on, off = off, or a list (codex). No login is read. Claude's windows come from its wrapped statusLine and are not governed by this setting; claude in a list is accepted and changes nothing. opencode and grok were removed and are ignored.",
     configField: "accountWindows",
   },
   {
@@ -977,9 +995,9 @@ export const CONFIG_SETTINGS: readonly ConfigSetting[] = [
     env: "COLLIE_STT_PROVIDER",
     section: "stt",
     kind: "enum",
-    values: ["openai-compatible", "codex", "local-cli"],
+    values: ["whistle", "openai-compatible", "local-cli"],
     default: "",
-    doc: "Which speech-to-text provider to build. Absent leaves the feature off.",
+    doc: "Which speech-to-text provider to build. whistle is Collie's own engine and the one `collie stt setup` offers first. Absent leaves the feature off.",
   },
   {
     key: "stt_url",
@@ -1014,21 +1032,12 @@ export const CONFIG_SETTINGS: readonly ConfigSetting[] = [
     doc: "The language you speak, as ISO-639-1. Empty lets the model detect it.",
   },
   {
-    key: "stt_wire_identity",
-    env: "COLLIE_STT_WIRE_IDENTITY",
-    section: "stt",
-    kind: "enum",
-    values: ["honest", "codex-cli"],
-    default: "honest",
-    doc: "Which identity the codex provider wears on the wire.",
-  },
-  {
-    key: "codex_bin",
-    env: "COLLIE_CODEX_BIN",
+    key: "stt_command",
+    env: "COLLIE_STT_COMMAND",
     section: "stt",
     kind: "string",
-    default: "codex",
-    doc: "The codex binary the codex provider borrows your session from.",
+    default: "",
+    doc: "The command the local-cli provider runs, an absolute path or a name on PATH.",
   },
 
   // ── FORK ───────────────────────────────────────────────────────────────────
@@ -1115,14 +1124,6 @@ export const CONFIG_SETTINGS: readonly ConfigSetting[] = [
     default: [],
     doc: "FORK: the hosts that command may be pointed at. Unset, it may be pointed at none.",
     configField: "shotHosts",
-  },
-  {
-    key: "stt_command",
-    env: "COLLIE_STT_COMMAND",
-    section: "stt",
-    kind: "string",
-    default: "",
-    doc: "The command the local-cli provider runs, an absolute path or a name on PATH.",
   },
   {
     key: "telemetry",

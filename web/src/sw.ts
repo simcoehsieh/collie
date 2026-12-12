@@ -7,7 +7,9 @@ import {
   decidePush,
   enforcesUserVisible,
   notificationPath,
+  pictureKeyOf,
   pushOptions,
+  pushWordsOf,
   type NotifData,
   type PushPayload,
 } from "./lib/push-decision";
@@ -451,8 +453,8 @@ async function handlePush(event: PushEvent): Promise<void> {
   // The project picture of the pane the push is about (ADR 0160) is the notification's icon: the page's own
   // square copy out of Cache Storage, never a fetch. With none the icon is the Collie mark; the badge is
   // always Collie's, and no push sets `image` (lib/push-decision.ts pushOptions).
-  const look = await lookUpPushPicture(self.caches, self.location.origin, MOUNT, { paneId: decision.paneId, host: decision.host });
-  await self.registration.showNotification(decision.title, pushOptions(decision, { icon: ICON, badge: BADGE }, look?.picture ?? null));
+  const look = await lookUpPushPicture(self.caches, self.location.origin, MOUNT, pictureKeyOf(decision));
+  await self.registration.showNotification(pushWordsOf(decision).title, pushOptions(decision, { icon: ICON, badge: BADGE }, look?.picture ?? null));
   // FORK: a burst's retraction shown as a replacement on its first slot closes the rest only AFTER
   // the replacement is up, so the push never ends with nothing on screen (iOS, `decidePush`).
   for (const tag of decision.close ?? []) {

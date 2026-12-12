@@ -8,6 +8,7 @@ import { useCacheWatchList } from "@/hooks/use-cache-watch-list";
 import { useNotifyPrefs, type NotifySwitch } from "@/hooks/use-notify-prefs";
 import { useLocale } from "@/hooks/use-locale";
 import { clockTime } from "@/lib/format";
+import { usePaneNotificationsOffered } from "@/lib/mux-capability";
 import { t, type MessageKey } from "@/lib/i18n";
 import {
   orphanRules,
@@ -25,9 +26,10 @@ import type { CacheWatchListEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 // Which lifecycle events are worth a push. Bridge-wide (fans out to every device, like the snooze),
-// so the copy says so. Seven switches: "Needs you" (blocked, default on), "Finished" (done,
-// default off), "One notification per agent" (individual, default on), "App updates" (updates, default on), "Machine load stays high" (machines, default on),
-// "Decisions that need you now" (decisions, default on) and "Cache about to go cold" (cache, default off).
+// so the copy says so. Seven switches (an eighth, "Program notifications", where a session passes them on): "Needs you" (blocked, default on), "Finished" (done,
+// default off), "One notification per agent" (individual, default on), "Show what the agent needs" (words,
+// default on, ADR 0186), "App updates" (updates, default on), "Machine load stays high" (machines, default on)
+// and "Cache about to go cold" (cache, default off). The prefs field `decisions` has no switch: no ask sends a notification (ADR 0179 addendum).
 // Optimistic toggle with revert on failure — see useNotifyPrefs.
 //
 // The fourth switch brings a section with it: the panes watched one by one from their own settings
@@ -47,18 +49,21 @@ const ROWS: ReadonlyArray<{ key: NotifySwitch; labelKey: MessageKey; hintKey: Me
     labelKey: "settings.notify.individual.label",
     hintKey: "settings.notify.individual.hint",
   },
+  // What a push says, so it sits with how pushes arrive: the agent's question or command, or only that it
+  // needs you (ADR 0186). Default on; an older bridge sends no value and the switch reads off.
+  { key: "words", labelKey: "settings.notify.words.label", hintKey: "settings.notify.words.hint" },
   {
     key: "updates",
     labelKey: "settings.notify.newVersion.label",
     hintKey: "settings.notify.updates.hint",
   },
+  // A program's own ask for a push (OSC 9 or 777, ADR 0206). Default off. Drawn only where a session says
+  // it passes notifications on (`MuxConfig.paneSignals`), so no terminal that cannot send one shows a dead switch.
+  { key: "program", labelKey: "settings.notify.program.label", hintKey: "settings.notify.program.hint" },
   // Machine alerts (ADR 0084). Default on: a machine only alerts once the operator set a rule on its
   // page, so this switch is the one place to silence every rule at once. Above `cache` so the watched
   // panes stay under the switch they belong to.
   { key: "machines", labelKey: "settings.notify.machines.label", hintKey: "settings.notify.machines.hint" },
-  // A Decision of priority `now` on the Hill (bridge/hill/push.ts). Default on: the poster's `now` is the
-  // opt-in, and the bridge caps how often it rings. Above `cache` for the reason `machines` is.
-  { key: "decisions", labelKey: "settings.notify.decisionNow.label", hintKey: "settings.notify.decisionNow.hint" },
   // The fourth, and the only one that is ALSO switchable per pane. Its hint says so, because the rule
   // is global OR per-pane with no per-pane off — a watched list keeps working under this switch, and an
   // operator who cannot see that would read a silent list as a list that stopped (ADR 0042).
@@ -90,10 +95,12 @@ export function NotifyPrefsControl({ only, panes = NO_PANES }: { only?: NotifyPa
   useLocale();
   const { prefs, busy, toggle, setPanes } = useNotifyPrefs();
   const watched = useCacheWatchList();
+  const programOffered = usePaneNotificationsOffered();
 
   return (
     <NotifyPrefsCard
       prefs={prefs}
+      programOffered={programOffered}
       busy={busy}
       onToggle={(key, next) => void toggle(key, next)}
       entries={watched.entries}
@@ -127,8 +134,11 @@ export function NotifyPrefsCard({
   panes = NO_PANES,
   onSetPanes,
   only,
+  programOffered = false,
 }: {
   only?: NotifyPart | undefined;
+  /** Whether a session passes program notifications on. The Program notifications row is drawn only then. */
+  programOffered?: boolean;
   /** Null until the bridge answers. The switches stay disabled, the card's shape does not move. */
   prefs: NotifyPrefs | null;
   busy: boolean;
@@ -151,7 +161,8 @@ export function NotifyPrefsCard({
   const agentPanes = panes.filter((p) => p.kind !== "shell");
   const orphans = prefs ? orphanRules(rules, agentPanes) : [];
   const setPanes = (next: PaneNotifyRule[]) => onSetPanes?.(next);
-  const rows = only === undefined ? ROWS : ROWS.filter((row) => only.rows.includes(row.key));
+  const offered = ROWS.filter((row) => row.key !== "program" || programOffered);
+  const rows = only === undefined ? offered : offered.filter((row) => only.rows.includes(row.key));
 
   return (
     <Card className="gap-0 py-0">

@@ -23,6 +23,7 @@
 
 import { trimTrailingBlank, type Block, type StyledLine } from "../../blocks";
 import type { DialogDetector, HarnessAdapter } from "../types";
+import { detectAgyAlertRegion } from "./alert";
 import { detectArtifactRegion } from "./artifact";
 import { extractInputDraft, extractStatusLines, hasInputBox, normalizeAgyScreenRows, stripChrome } from "./chrome";
 import { detectConversationsRegion } from "./conversations";
@@ -33,6 +34,7 @@ import { lineText } from "./markers";
 import { detectAgyModalRegion } from "./modals";
 import { detectModelRegion } from "./model";
 import { detectPromptSelectRegion } from "./prompt-select";
+import { detectAgySurveyRegion } from "./survey";
 
 /** The conversations picker, read off the rows' text. */
 function conversationsRegion(lines: StyledLine[]) {
@@ -48,6 +50,9 @@ const AGY_DIALOG_DETECTORS: readonly DialogDetector[] = [
   { name: "conversations", detect: conversationsRegion },
   { name: "artifact", detect: detectArtifactRegion },
   { name: "modal", detect: detectAgyModalRegion },
+  // Upstream's subagent alert and feedback survey: specific readers, so before the fork's generic menu.
+  { name: "alert", detect: detectAgyAlertRegion },
+  { name: "survey", detect: detectAgySurveyRegion },
   { name: "menu", detect: detectMenuRegion },
   // FORK: the completion popup, under the same live-box gate `agyBuildBlocks` reads it behind.
   { name: "autocomplete", detect: (lines) => (hasInputBox(lines) ? detectAutocompleteRegion(lines) : null) },
@@ -97,6 +102,27 @@ export function agyBuildBlocks(lines: StyledLine[]): Block[] {
     return blocks;
   }
 
+  // A subagent that waits on the person, over the live box (alert.ts): the card holds the key row's one
+  // proven key, and the pane reads blocked while it stands.
+  const alert = detectAgyAlertRegion(lines);
+  if (alert) {
+    const before = trimTrailingBlank(lines.slice(0, alert.startLine));
+    const blocks: Block[] = [];
+    if (before.length > 0) blocks.push({ kind: "raw", lines: before });
+    blocks.push({ kind: "menu", menu: alert.model, lines: lines.slice(alert.startLine, alert.endLine + 1) });
+    return blocks;
+  }
+
+  // The feedback survey agy draws in place of its box (survey.ts): a card with its four answers.
+  const survey = detectAgySurveyRegion(lines);
+  if (survey) {
+    const before = trimTrailingBlank(lines.slice(0, survey.startLine));
+    const blocks: Block[] = [];
+    if (before.length > 0) blocks.push({ kind: "raw", lines: before });
+    blocks.push({ kind: "menu", menu: survey.model, lines: lines.slice(survey.startLine, survey.endLine + 1) });
+    return blocks;
+  }
+
   // FORK: the generic footer reader, for a modal none of the above knows.
   const menu = detectMenuRegion(lines);
   if (menu) {
@@ -128,6 +154,12 @@ export function agyBuildBlocks(lines: StyledLine[]): Block[] {
   return [{ kind: "raw", lines: stripChrome(lines) }];
 }
 
+/** The box takes the keys, and no alert over it waits on the person: the alert's card owns the pane. The
+ *  survey stands in place of the box, so there is no box and the composer is not ready. */
+function agyComposerReady(lines: StyledLine[]): boolean {
+  return hasInputBox(lines) && detectAgyAlertRegion(lines) === null && detectAgySurveyRegion(lines) === null;
+}
+
 export { extractStatusLines, extractInputDraft, normalizeAgyScreenRows };
 
 export const agyAdapter: HarnessAdapter = {
@@ -135,7 +167,7 @@ export const agyAdapter: HarnessAdapter = {
   buildBlocks: agyBuildBlocks,
   extractStatusLines,
   extractInputDraft,
-  composerReady: hasInputBox,
+  composerReady: agyComposerReady,
   // The way OUT of an AGY modal, for the unread-dialog card (.adr/0053). Its captures print the
   // Claude-style footer: `fixtures/panes/agy--permission-bash.txt`, `agy--permission-edit.txt`,
   // `agy--plan-approval.txt` and `agy--select-menu.txt` all print `esc to cancel`.
@@ -148,7 +180,7 @@ export const antigravityAdapter: HarnessAdapter = {
   buildBlocks: agyBuildBlocks,
   extractStatusLines,
   extractInputDraft,
-  composerReady: hasInputBox,
+  composerReady: agyComposerReady,
   // Same harness, same registration, same declaration — see `agyAdapter` above.
   cancelKey: "Escape",
   dialogDetectors: AGY_DIALOG_DETECTORS,

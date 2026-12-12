@@ -11,6 +11,42 @@ Version headings are upstream's — a fork entry records which upstream release 
 not a version of its own (`bin/collie version` reports upstream's number plus the commit, and that
 stays true).
 
+## On top of 1.32.2
+
+Merged upstream v1.32.2 (2026-12-12, with v1.30.2, v1.31.0, v1.32.0 and v1.32.1 under it): 5 releases,
+723 commits, 50 conflicted files. Infra taken whole: Claude Code 2.1.330–2.1.339 dialogs and sends,
+`claude -p` no longer taking a Herdr pane's conversation, Codex narrow panes, pickers and native hooks,
+Antigravity 1.5.26, launchd `ProcessType Interactive`, the "New version, tap to update" line in place of a
+reload under the operator, secret masking in pushes, the Collie API (experimental; no token minted here),
+usage windows without the Claude login, the ChatGPT speech option removed. UI capabilities taken in the
+fork's look: the session tree, Move / Move under / Mark seen in the fork's grouped pane menu (Manage), the
+row's hold-and-drag reorder, Suggested prompt chips, Claude Code progress lines and recap, Edit on the
+waiting card, the large-screen sidebar's full menu, "Show what the agent needs", "Scroll closes the
+keyboard", the `@` file picker, prefix+o. Declined restyles: the large-screen Dashboard's one grid and dock
+(1.32.0) and its centred column (1.31.0) — the fork keeps its wide dashboard; Antigravity's arch mark — the
+fork keeps its own artwork. No new fork gate.
+
+- **Dropped:** a closed pane no longer sends the operator Home; upstream's landing on the neighbouring pane
+  fixes the same thing, so the fork's own Home return is gone.
+- **Merge decisions that later merges must know:**
+  - `GET /api/events` is two things on one path: the fork's live feed (a paired device sending
+    `accept: text/event-stream`, which `lib/live-feed.ts` does) and upstream's Collie API events (a client
+    token or the local door, whatever it accepts).
+  - The fork's `artifacts` server option is optional and defaults to the state dir's store, so upstream's
+    server tests that build the options without it compile.
+  - The fork's routes (`/api/quota`, `/api/docs`, `/api/doc/<slug>`, `/api/boot`, `/api/dirs`,
+    `/api/preview`, `/api/artifacts`) have one `device` row in `bridge/api/http-routes.ts`: no client token
+    reaches them.
+  - The fork's done-push line now goes through upstream's `maskPushWords`: a full commit hash and the word
+    after "token:" or "session:" show as `••••`.
+  - Upstream's "words" in a needs-you push do not reach this install: every pane is a crew member's, and
+    the lead's `PeerNotifier` has no words source.
+  - Upstream tests that pin a declined restyle are not carried (the one-grid dashboard in
+    `agent-list-wide.test.tsx`, the arch in `agent-icon.test.tsx`); two upstream row tests read the fork's
+    `Shell > button` row (`agent-card-signals`, `seen-mark-target`).
+  - The before/after shot spec (`.claude/skills/collie-upstream-sync/scripts/shots.spec.ts`) takes `agent`,
+    `agents`, `api` and the steps `rclick`, `type`, `fill` and `back`.
+
 ## On top of 1.30.1
 
 - **A push needs a live Cloudflare Access sign-in.** With the Access gate on, every notification (reply previews, alerts, clears, update notices, test pushes) goes only to a browser whose Access session is still valid and whose account is still allowed. A phone signed out of Access, or a subscription made before this change, gets nothing until the app is opened again through Access.

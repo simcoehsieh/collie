@@ -5,6 +5,13 @@ import { Icon } from "@/components/icons/icon";
 import { BottomSheet } from "@/components/ui/sheet";
 import { Collapse } from "@/components/ui/collapse";
 import { SectionLabel } from "@/components/ui/section-label";
+import { MoveRows, sendParent, type MoveAxis } from "@/components/move-rows";
+import { MoveUnderView } from "@/components/move-under-view";
+import { useOrder } from "@/hooks/use-order";
+import { usePaneRelation } from "@/hooks/use-pane-relation";
+import { canPlace, moveEdges, spaceMoveEdges, type SpaceRow } from "@/lib/order-move";
+import { placeTargets } from "@/lib/pane-tree";
+import { UnseenMark } from "@/components/ui/unseen-mark";
 import { WalkyIcon, WalkyOffIcon } from "@/components/walky-icon";
 import { ActionRow, DestructiveActionRow, RenameView } from "@/components/action-sheet-rows";
 import { shortcutTarget, type ShortcutTarget } from "@/lib/shortcuts/target";
@@ -27,8 +34,12 @@ import { CrossfadeText } from "@/components/ui/crossfade-text";
 import { paneRowKey } from "@/lib/hosts";
 import { paneName } from "@/lib/pane-name";
 import { dropPin, pinMatcher, setPinned, usePins } from "@/lib/pins";
+import { isTrickPane } from "@/lib/tricks/places";
+import { rowMenu, type RowFacts, type RowKind } from "@/lib/row-menu";
+import { isUnseen } from "@/lib/triage";
+import { usePaneSeen } from "@/hooks/use-pane-seen";
 import type { PaneView } from "@/lib/pane-view";
-import type { AgentView } from "@/lib/types";
+import type { AgentView, TabView } from "@/lib/types";
 import type { Scope } from "@/lib/scope";
 import { cn } from "@/lib/utils";
 
@@ -183,6 +194,26 @@ interface PaneActionsSheetProps {
    */
   onPinChange?: (pane: AgentView, pinned: boolean) => void;
   /**
+   * WHICH ROW OPENED THIS MENU. `lib/row-menu.ts` says which entries that kind of row has, and the sheet draws
+   * exactly those, so the phone's list, the large-screen sidebar, the pane row and the pane's own header menu
+   * cannot drift. Default `list-pane`: the phone's list.
+   */
+  row?: RowKind;
+  /** The pane is the one on screen. Opening a pane marks it seen, so its menu offers no Mark as unseen. */
+  paneOpen?: boolean;
+  /**
+   * The sidebar's two acts on this device's layout (ADR 0120): put the pane in the column, or beside it. Drawn
+   * first, and only for the `sidebar-pane` row; they change no pane, so no write gate covers them. The caller
+   * closes nothing: the sheet closes itself before it runs one.
+   */
+  onOpenHere?: () => void;
+  onOpenBeside?: () => void;
+  /**
+   * Fired after a manual Mark as seen / Mark as unseen answers, so the list that holds the row can read again.
+   * The row itself is drawn by the table (`row`, `paneOpen`) and by the machine's `paneSeen`, not by this callback.
+   */
+  onSeenChange?: (paneId: string, seen: boolean) => void;
+  /**
    * Open "New agent in a worktree" for this pane (ADR 0089): the New page with "New worktree" on,
    * on this pane's repo.
    *
@@ -227,11 +258,23 @@ interface PaneActionsSheetProps {
   anchor?: RefObject<HTMLElement | null>;
   /** The menu was opened by the Pane menu key: beside its button, the first row takes the focus (ui/sheet.tsx `focusFirstRow`). */
   focusFirstRow?: boolean;
+  /**
+   * The ids of the panes drawn beside this one in the list the menu was opened from, in their order, and the way
+   * that list runs, for the Move entries (ADR 0202). Absent: no Move (the header menu, a list not in place order).
+   */
+  move?: { readonly ids: readonly string[]; readonly axis: MoveAxis } | { readonly rows: readonly SpaceRow[]; readonly axis: MoveAxis };
+  /**
+   * The list the menu was opened from is in place order, and this device may write there: the row may offer Move under
+   * and Move out (ADR 0205). The sessions the picker lists come from `herd`, in the order of `tabs`. Absent: neither entry
+   * (the header menu, a list not in place order). The sheet adds the rest itself: the pane's own machine says `paneRelation`
+   * 2 or more, and the multiplexer holds no parent for the row (`canPlace`).
+   */
+  parent?: { readonly tabs?: readonly TabView[] | undefined };
 }
 
 const NO_HERD: readonly AgentView[] = [];
 
-type Mode = "actions" | "rename";
+type Mode = "actions" | "rename" | "under";
 
 // The actions for a single pane. THREE entry points, one sheet: long-pressing (or re-tapping) a pane
 // pill in the strip, the ⋮ button in the pane header — which is why find, history and zen live
@@ -302,18 +345,31 @@ export function PaneActionsSheet({
   paneViewNote,
   herd = NO_HERD,
   onPinChange,
+  row = "list-pane",
+  paneOpen = false,
+  onOpenHere,
+  onOpenBeside,
+  onSeenChange,
   onBranchOff,
   conversation = false,
   agentViews,
   tricksStore: trickStore,
   anchor,
   focusFirstRow,
+  move,
+  parent,
 }: PaneActionsSheetProps) {
   useLocale();
   // Whether this pane is pinned on this device, read live from the store so the row's word is right
   // on every door (lib/pins.ts).
   const pins = usePins();
   const pinned = pane !== null && pinMatcher(pins)(pane);
+  // A list can refresh after a 409 while the sheet still holds the pane from the long press.
+  const currentPane = pane === null || herd === NO_HERD
+    ? pane
+    : herd.find((candidate) => paneRowKey(candidate) === paneRowKey(pane));
+  const paneUnseen = currentPane != null && isUnseen(currentPane);
+  const [markingSeen, setMarkingSeen] = useState(false);
   // A session that turned its walky talky off (M89): the Messages row says so.
   const walkyOff = pane?.walkyOff === true;
   const [mode, setMode] = useState<Mode>("actions");
@@ -351,7 +407,40 @@ export function PaneActionsSheet({
   // is (ADR 0126), and a crew forwards the create there. In the session the sheet acts in (M55): a
   // program session makes no worktree, whatever its terminal neighbour can do.
   const canWorktree = useMuxCapability("createWorktree", paneHost);
-  const showBranchOff = onBranchOff !== undefined && branchOffOffered(canWorktree.capable);
+  // The seen route's number of the pane's own machine: the Mark seen row stays out until a bridge says it has it.
+  const paneSeen = usePaneSeen(pane?.host);
+  // The order route's number of the pane's own machine (ADR 0202): no Move entry until a bridge says it has it.
+  const order = useOrder(pane?.host);
+  // The relation contract's number of the same machine (ADR 0205): no Move under or out until it says 2 or more.
+  const relation = usePaneRelation(pane?.host);
+  const edges =
+    move !== undefined && pane !== null && (order ?? 0) >= 1
+      ? "rows" in move
+        ? spaceMoveEdges(move.rows, pane.paneId)
+        : moveEdges(move.ids, pane.paneId)
+      : undefined;
+  // THE ROW MENU TABLE (lib/row-menu.ts): which entries this row has. The capability reads above stay the
+  // truth about what the machine can do; the table takes them as facts and says which rows to draw.
+  const facts: RowFacts = {
+    kind: row,
+    can: { rename: canRename.capable, focus: canFocus.capable, close: canClose.capable, worktree: branchOffOffered(canWorktree.capable) },
+    paneSeen,
+    conversation,
+    open: paneOpen,
+    branchOff: onBranchOff !== undefined,
+  };
+  if (edges !== undefined) facts.move = edges;
+  // THE PICKER'S ROWS (ADR 0205), by the live herd so a poll that lands while the sheet is open is what it lists.
+  const targets =
+    parent !== undefined && pane !== null && currentPane != null && canPlace({ route: relation, writable: !readOnly && !savedCopy && !hostBlock, source: currentPane.relation?.source, unpaned: currentPane.unpaned === true })
+      ? placeTargets(herd === NO_HERD ? [pane] : herd, currentPane, parent.tabs)
+      : undefined;
+  if (targets !== undefined && currentPane != null) {
+    facts.parent = { source: currentPane.relation?.source, unpaned: currentPane.unpaned === true, targets: targets.length };
+  }
+  if (currentPane != null) facts.pane = { kind: currentPane.kind, status: currentPane.status, lastActiveAt: currentPane.lastActiveAt, trick: isTrickPane(currentPane) };
+  const menu = rowMenu(facts);
+  const canToggleSeen = menu.includes("mark_seen");
   const [focusing, setFocusing] = useState(false);
   // The mux name for the "Focus in <mux>" row and its toast — see `focusMux` below for why this
   // is gated to panes on the LOCAL machine before it's trusted.
@@ -480,6 +569,32 @@ export function PaneActionsSheet({
     togglePanePin({ pane, pinned, herd, onPinChange });
   }
 
+  async function toggleSeen(nextSeen: boolean) {
+    if (!pane || markingSeen || savedCopy) return;
+    const target = pane;
+    setMarkingSeen(true);
+    try {
+      const res = await api.setPaneSeen(target.paneId, nextSeen, scope);
+      if (res.ok) {
+        setStatus(t(nextSeen ? "paneActions.markSeen.done" : "paneActions.markUnseen.done"), "success");
+        onClose();
+        stampTopology();
+        onSeenChange?.(target.paneId, nextSeen);
+      } else {
+        setStatus(
+          describeApiError(res, t(nextSeen ? "paneActions.markSeen.failed" : "paneActions.markUnseen.failed")),
+          "error",
+        );
+        stampTopology();
+        onSeenChange?.(target.paneId, !nextSeen);
+      }
+    } catch (e) {
+      setStatus(describeThrownError(e), "error");
+    } finally {
+      setMarkingSeen(false);
+    }
+  }
+
   const confirming = !!pane && pending === pane.paneId;
 
   // FORK — THE MENU IN GROUPS (survey round 3, 2026-10-03).
@@ -518,7 +633,7 @@ export function PaneActionsSheet({
     onPaneViewChange,
   ].some((fn) => fn !== undefined);
   const writable = !readOnly && !hostBlock;
-  const focusRow = writable && canFocus.capable && (
+  const focusRow = writable && menu.includes("focus") && (
     <ActionRow
       icon={<Monitor className="size-4 shrink-0 text-muted-foreground" />}
       label={focusMux ? t("paneActions.focus.labelWithMux", { mux: focusMux }) : t("paneActions.focus.labelFallback")}
@@ -564,6 +679,23 @@ export function PaneActionsSheet({
     >
       {mode === "actions" ? (
         <div className="flex flex-col gap-3">
+          {/* The sidebar's own two acts lead (the table's `open_here` and `open_beside`, upstream 1.32). They put
+              the pane in this device's layout and write nothing, so they sit outside every gate below. Only the
+              `sidebar-pane` row has them, so the phone's doors draw this sheet as before. */}
+          {pane && menu.includes("open_here") && onOpenHere && (
+            <ActionRow
+              icon={<Icon name="open-here" className="size-4 shrink-0 text-muted-foreground" />}
+              label={t("wide.openHere")}
+              onClick={closeThen(onOpenHere)}
+            />
+          )}
+          {pane && menu.includes("open_beside") && onOpenBeside && (
+            <ActionRow
+              icon={<Icon name="open-beside" className="size-4 shrink-0 text-muted-foreground" />}
+              label={t("wide.openBeside")}
+              onClick={closeThen(onOpenBeside)}
+            />
+          )}
           {/* The READ tiles lead, and they sit OUTSIDE the read-only / host-unreachable gates on
               purpose. Neither refusal is about them: find searches a buffer this phone already
               holds, and history opens a transcript the lead reads off its own disk — a device that
@@ -721,8 +853,8 @@ export function PaneActionsSheet({
             {/* Pin to top / Unpin (ADR 0070) leads Manage: it changes this device and types into no
                 terminal, so a read-only device and a pane on a quiet machine can still pin. */}
             {/* Not on a durable program's conversation (upstream 1.21, durable-simple): its list
-                orders itself and ignores pins. */}
-            {pane && !conversation && (
+                orders itself and ignores pins. The row menu table (lib/row-menu.ts, upstream 1.32) says so. */}
+            {pane && menu.includes("pin") && (
               <ActionRow
                 icon={
                   pinned ? (
@@ -760,7 +892,7 @@ export function PaneActionsSheet({
                 {/* Each row asks its OWN capability, not one "can this sheet do things" flag: a
                     multiplexer that renames but will not close is an ordinary shape. A row a
                     multiplexer cannot back is HIDDEN. */}
-                {canRename.capable && (
+                {menu.includes("rename") && (
                   <ActionRow
                     icon={<Pencil className="size-4 shrink-0 text-muted-foreground" />}
                     label={t("paneActions.rename.label")}
@@ -772,7 +904,7 @@ export function PaneActionsSheet({
                 {/* A second agent in a worktree of this pane's repo (upstream 1.18.0, ADR 0089), in
                     the fork's Manage group. Above Close, so the destructive row stays last;
                     close-then-act, so the sheet is gone before the page opens. */}
-                {showBranchOff && (
+                {menu.includes("branch_off") && (
                   <ActionRow
                     icon={<GitBranchPlus className="size-4 shrink-0 text-muted-foreground" />}
                     label={t("paneActions.branchOff.label")}
@@ -782,7 +914,58 @@ export function PaneActionsSheet({
                     }}
                   />
                 )}
-                {canClose.capable && (
+                {/* Move (ADR 0202, upstream 1.32), by the table: above Mark seen and Close, so the
+                    destructive row stays last. */}
+                {pane && move !== undefined && (
+                  <MoveRows
+                    menu={menu}
+                    level="pane"
+                    id={pane.paneId}
+                    {...("rows" in move ? { rows: move.rows } : { ids: move.ids })}
+                    axis={move.axis}
+                    scope={scope}
+                    onClose={onClose}
+                    onMoved={onRenamed}
+                  />
+                )}
+                {/* Put the session under another one, or out of its parent (ADR 0205, upstream 1.32): right
+                    after the Move rows. Move under opens the picker, a second view of this sheet as Rename is. */}
+                {menu.includes("move_under") && (
+                  <ActionRow
+                    icon={<Icon name="move-right" className="size-4 shrink-0 text-muted-foreground" />}
+                    label={t("paneActions.moveUnder.label")}
+                    onClick={() => setMode("under")}
+                  />
+                )}
+                {menu.includes("move_out") && pane && (
+                  <ActionRow
+                    icon={<Icon name="move-left" className="size-4 shrink-0 text-muted-foreground" />}
+                    label={t("paneActions.moveOut.label")}
+                    onClick={() => {
+                      onClose();
+                      void sendParent(pane.paneId, null, scope, onRenamed);
+                    }}
+                  />
+                )}
+                {/* Mark seen / unseen (ADR 0003, 0201, upstream 1.32), right above Close; the table
+                    (`mark_seen`) decides that this row, this pane and this machine have it. */}
+                {canToggleSeen && (
+                  <ActionRow
+                    icon={
+                      paneUnseen ? (
+                        <Icon name="done" className="size-4 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                          <UnseenMark on decorative className="size-3" />
+                        </span>
+                      )
+                    }
+                    label={t(paneUnseen ? "paneActions.markSeen.label" : "paneActions.markUnseen.label")}
+                    disabled={markingSeen}
+                    onClick={() => void toggleSeen(paneUnseen)}
+                  />
+                )}
+                {menu.includes("close") && (
                   <DestructiveActionRow
                     icon={<XCircle className="size-4 shrink-0" />}
                     label={conversation ? t("paneActions.close.conversation") : t("paneActions.close.label")}
@@ -797,7 +980,7 @@ export function PaneActionsSheet({
                 )}
                 {/* An EMPTY sheet is the one case that must speak: hide the meaningless, explain
                     the expected. */}
-                {!canRename.capable && !canClose.capable && !canFocus.capable && !showBranchOff && (
+                {!menu.includes("rename") && !menu.includes("close") && !menu.includes("focus") && !menu.includes("branch_off") && !canToggleSeen && edges === undefined && !menu.includes("move_under") && !menu.includes("move_out") && (
                   <p className="px-3 py-2 text-sm leading-snug text-muted-foreground">
                     {canRename.note || canClose.note || canFocus.note || t("paneActions.empty.fallback")}
                   </p>
@@ -814,6 +997,16 @@ export function PaneActionsSheet({
         <p className="py-2 text-sm text-muted-foreground">
           {t("paneActions.hostBlockSuffix", { hostBlock })}
         </p>
+      ) : mode === "under" ? (
+        <MoveUnderView
+          targets={targets ?? []}
+          onBack={() => setMode("actions")}
+          onPick={(target) => {
+            if (!pane) return;
+            onClose();
+            void sendParent(pane.paneId, target.paneId, scope, onRenamed);
+          }}
+        />
       ) : (
         <RenameView
           inputRef={inputRef}

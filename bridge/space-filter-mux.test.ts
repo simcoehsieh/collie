@@ -39,6 +39,7 @@ class FakeAdapter implements MuxAdapter {
   renameTab() { return Promise.resolve(muxAck()); }
   closeTab() { return Promise.resolve(muxAck()); }
   createSpace() { return Promise.resolve(muxOk({ paneId: "%9", spaceId: "s", spaceLabel: "s", tabId: "t", cwd: "/tmp" })); }
+  splitPane() { return Promise.resolve(muxOk({ paneId: "%10", spaceId: "a", spaceLabel: "Agentry", tabId: "t", cwd: "/tmp" })); }
   listSessions() { return Promise.resolve(muxOk([])); }
   watch() { return { close: () => undefined }; }
 }

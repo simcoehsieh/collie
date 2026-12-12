@@ -12,8 +12,8 @@ import type { PaneNotifyRule } from "@/lib/types";
 // FORK: the same controller carries the per-pane rule list (`panes`). A rule edit posts the WHOLE
 // list — the bridge replaces it rather than merging, because the phone edits the list it was shown.
 
-/** The three switches — the keys a `toggle` may name. */
-export type NotifySwitch = "blocked" | "done" | "individual" | "updates" | "machines" | "cache" | "decisions";
+/** The switches — the keys a `toggle` may name. */
+export type NotifySwitch = "blocked" | "done" | "individual" | "updates" | "machines" | "cache" | "decisions" | "words" | "program";
 
 export function useNotifyPrefs() {
   const [prefs, setPrefs] = useState<NotifyPrefs | null>(null);

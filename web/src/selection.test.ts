@@ -60,7 +60,8 @@ describe("touch selection", () => {
     // Upstream 1.30's pinnable chat block is the one other: its own touch-only rule (`@media (pointer: coarse)`,
     // index.css "A CHAT BLOCK ON A TOUCH SCREEN"), which a mouse never meets either.
     const inside = touchBlock();
-    const pinnable = /@media \(pointer: coarse\) \{\s*\[data-block\]\[data-pinnable\]:not\(\[data-selectable\]\) \{[^}]*\}\s*\}/.exec(CSS)?.[0] ?? "";
+    // Upstream 1.31 dropped the in-place select mode (`data-selectable`): Select text opens a sheet instead.
+    const pinnable = /@media \(pointer: coarse\) \{\s*\[data-block\]\[data-pinnable\] \{[^}]*\}\s*\}/.exec(CSS)?.[0] ?? "";
     expect(pinnable).not.toBe("");
     const all = [...CSS.matchAll(/user-select:\s*none/g)];
     const within = [...inside.matchAll(/user-select:\s*none/g), ...pinnable.matchAll(/user-select:\s*none/g)];

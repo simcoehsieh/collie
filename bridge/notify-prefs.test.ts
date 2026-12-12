@@ -32,7 +32,7 @@ afterAll(async () => {
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })));
 });
 
-const defaults = { blocked: true, done: false, individual: true, updates: true, cache: false, panes: [], machines: true, decisions: true };
+const defaults = { blocked: true, done: false, individual: true, updates: true, cache: false, panes: [], machines: true, decisions: true, words: true, program: false };
 
 describe("coerceNotifyPrefs", () => {
   test("fills missing / non-boolean keys from defaults", () => {
@@ -52,6 +52,9 @@ describe("coerceNotifyPrefs", () => {
     expect(coerceNotifyPrefs({ machines: false })).toEqual({ ...defaults, machines: false });
     // `decisions` is the sixth, and defaults ON: the poster's `now` is the opt-in, and the hill caps it.
     expect(coerceNotifyPrefs({ decisions: false })).toEqual({ ...defaults, decisions: false });
+    // `words` is the seventh, and defaults ON: a needs-you push says what the agent waits on (ADR 0186).
+    expect(coerceNotifyPrefs({ words: false })).toEqual({ ...defaults, words: false });
+    expect(coerceNotifyPrefs({ words: "off" })).toEqual(defaults);
     expect(coerceNotifyPrefs({ blocked: "yes", done: 1, updates: 0, cache: "on", machines: 0, decisions: "no" })).toEqual(defaults);
     expect(coerceNotifyPrefs({ blocked: "yes", done: 1, updates: 0 })).toEqual(defaults);
   });
@@ -229,7 +232,7 @@ describe("NotifyPrefsStore", () => {
     const cfg = await tempCfg();
     const store = new NotifyPrefsStore(cfg);
     const updated = await store.set({ done: true, updates: false, cache: true, machines: false });
-    expect(updated).toEqual({ blocked: true, done: true, individual: true, updates: false, cache: true, panes: [], machines: false, decisions: true });
+    expect(updated).toEqual({ blocked: true, done: true, individual: true, updates: false, cache: true, panes: [], machines: false, decisions: true, words: true, program: false });
 
     // Round-trips through disk: a fresh store reloads the same values (survives a restart).
     const reloaded = new NotifyPrefsStore(cfg);
@@ -243,6 +246,8 @@ describe("NotifyPrefsStore", () => {
       panes: [],
       machines: false,
       decisions: true,
+      words: true,
+      program: false,
     });
   });
 
@@ -291,12 +296,21 @@ describe("NotifyPrefsStore", () => {
     await writeFile(join(cfg.stateDir, "notify-prefs.json"), JSON.stringify({ blocked: false }));
     const store = new NotifyPrefsStore(cfg);
     await store.load();
-    expect(store.current()).toEqual({ blocked: false, done: false, individual: true, updates: true, cache: false, panes: [], machines: true, decisions: true });
+    expect(store.current()).toEqual({ blocked: false, done: false, individual: true, updates: true, cache: false, panes: [], machines: true, decisions: true, words: true, program: false });
   });
 
   test("load tolerates a missing file (keeps defaults)", async () => {
     const store = new NotifyPrefsStore(await tempCfg());
     await store.load();
     expect(store.current()).toEqual(DEFAULT_NOTIFY_PREFS);
+  });
+});
+
+describe("program notifications (ADR 0206)", () => {
+  test("default off; a stored file without the key reads as off, a stored true stays on", () => {
+    expect(DEFAULT_NOTIFY_PREFS.program).toBe(false);
+    expect(coerceNotifyPrefs({ blocked: true, done: false }).program).toBe(false);
+    expect(coerceNotifyPrefs({ program: true }).program).toBe(true);
+    expect(coerceNotifyPrefs({ program: "yes" }).program).toBe(false);
   });
 });

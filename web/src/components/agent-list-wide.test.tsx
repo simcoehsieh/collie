@@ -112,6 +112,9 @@ describe("AgentList with a grid", () => {
     expect(band()).toBeNull();
   });
 
+  // FORK: upstream 1.32.0 pins its one-grid large-screen dashboard here ("solo, the one run…", "in a
+  // crew, each machine…"). The fork keeps its own wide dashboard (1464e010e), so those two are not carried.
+
   it("draws the phone's list, with no grid and no band, when given no `wide`", () => {
     draw();
     expect(document.querySelector('[data-slot="wide-rows"]')).toBeNull();

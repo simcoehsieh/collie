@@ -14,7 +14,8 @@ import {
   sseFrame,
 } from "./events.ts";
 import { computeEtag } from "./http-cache.ts";
-import { CODEX_TIMEOUT_MS } from "./stt/codex.ts";
+import { LOCAL_CLI_TIMEOUT_MS } from "./stt/local-cli.ts";
+import { STT_TIMEOUT_MS } from "./stt/openai.ts";
 
 // A fake multiplexer: the text each pane currently shows, and a count of how often it was asked.
 function fakeReader(screens: Map<string, string>) {
@@ -299,9 +300,10 @@ describe("the ping beats the idle timeout", () => {
   });
 
   test("the idle timeout covers the longest request the bridge holds open without writing", () => {
-    // The codex STT transcription deadline (bridge/stt/codex.ts CODEX_TIMEOUT_MS). While it runs,
-    // the bridge has read the whole body and is waiting on a provider: no byte moves either way.
-    expect(IDLE_TIMEOUT_S * 1000).toBeGreaterThan(CODEX_TIMEOUT_MS);
+    // The STT transcription deadlines (bridge/stt/openai.ts, local-cli.ts; upstream 1.31.0 removed the
+    // codex one, ADR 0192). While one runs, the bridge has read the whole body and is waiting on a
+    // provider: no byte moves either way.
+    expect(IDLE_TIMEOUT_S * 1000).toBeGreaterThan(Math.max(STT_TIMEOUT_MS, LOCAL_CLI_TIMEOUT_MS));
     // Bun's own ceiling for the option.
     expect(IDLE_TIMEOUT_S).toBeLessThanOrEqual(255);
   });

@@ -331,8 +331,13 @@ describe("which routes cross a link", () => {
     // `files` with the Files view (ADR 0083), `held` with the Cancel and Dismiss on a member's queued row (issue 740).
     // FORK: `handoff`, `model`, `probe` and `shot` are fork routes on the same literal, as are `diff` and `file`.
     expect(paneActions).toEqual([
-      "abort", "action", "answer", "arrived", "changes", "chat", "clear", "close", "diff", "file", "files", "focus", "handoff", "held", "history", "keys", "model", "pins", "probe", "rename", "reply", "send", "shot", "upload",
+      "abort", "action", "answer", "arrived", "changes", "chat", "clear", "clipboard", "close", "dequeue", "diff", "file", "files", "focus", "handoff", "held", "history", "keys", "model", "parent", "pins", "probe", "rename", "reply", "seen", "send", "shot", "upload",
     ]);
+    // Edit on a member's waiting card (ADR 0122, the 2026-11-22 addendum) presses the member's key: a write, audited under the member's own name.
+    expect(forwardKind("pane/x/dequeue", "POST")).toBe("write");
+    // The text of a member's copy (ADR 0206) is write-gated, like the member's own route.
+    expect(forwardKind("pane/x/clipboard", "POST")).toBe("write");
+    expect(forwardAuditAction("pane/x/dequeue", "POST")).toBe("dequeue");
     // The Cancel or Dismiss on a member's queued row changes that member's hold queue: a write, audited on
     // the lead under the member's own name for the act (issue 740).
     expect(forwardKind("pane/x/held", "DELETE")).toBe("write");
@@ -469,6 +474,7 @@ describe("which routes cross a link", () => {
     expect(forwardAuditAction("pane/w1:p1/close")).toBe("pane.close");
     expect(forwardAuditAction("pane/w1:p1/rename")).toBe("pane.rename");
     expect(forwardAuditAction("pane/w1:p1/focus")).toBe("pane.focus");
+    expect(forwardAuditAction("pane/w1:p1/seen")).toBe("pane.seen");
     // FORK: the three fork routes audit under the names server.ts writes for them.
     expect(forwardAuditAction("pane/w1:p1/handoff")).toBe("pane.handoff");
     expect(forwardAuditAction("pane/w1:p1/shot")).toBe("shot");

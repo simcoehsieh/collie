@@ -11,6 +11,10 @@ import { ReadOnlyBanner } from "@/components/read-only-banner";
 import { AgentList } from "@/components/agent-list";
 import { DurableHome } from "@/components/durable-home";
 import { PaneActionsSheet } from "@/components/pane-actions-sheet";
+import { canReorder } from "@/lib/order-move";
+import { treeSpaceMoveRows } from "@/lib/pane-tree";
+import { sendMove, sendParent } from "@/components/move-rows";
+import { useOrder } from "@/hooks/use-order";
 import { ProgramSection } from "@/components/program-section";
 import { TrickSpaceSection } from "@/components/trick-session";
 import { SpaceOverview } from "@/components/space-overview";
@@ -51,6 +55,7 @@ import {
 } from "@/lib/dash-tabs";
 import { useElementWidth } from "@/hooks/use-element-width";
 import { useWidthClass } from "@/hooks/use-width-class";
+import { peekSpaceLanding } from "@/lib/space-landing";
 import { showBadge } from "@/lib/app-badge";
 import { takeBundleFocus, useBundleFocusPending } from "@/lib/bundle-apply";
 import { useLaunchers } from "@/lib/launchers";
@@ -71,7 +76,7 @@ import { panePlaceParts } from "@/lib/pane-name";
 import { scopeKey, type Scope } from "@/lib/scope";
 import { countAlerting } from "@/lib/triage";
 import { usePairing } from "@/lib/pairing";
-import { usePins } from "@/lib/pins";
+import { pinMatcher, usePins } from "@/lib/pins";
 import { programScope, programSessions, programsAbove, waitingPrograms } from "@/lib/session-cards";
 import { cn } from "@/lib/utils";
 import { contentWidth, gridWidth, SPACE_WIDTH, spaceColumns, WIDE_GUTTER } from "@/lib/wide-dashboard";
@@ -356,9 +361,20 @@ export function HomeRoute() {
   // itself, scrolled into view and focused in its new place (`reveal`), not a toast.
   const pins = usePins();
   const [held, setHeld] = useState<AgentView | null>(null);
+  // Whether the held row can move (lib/order-move.ts `canReorder`), as the list that drew it answered: its Move
+  // entries follow the same answer its drag did.
+  const [heldMovable, setHeldMovable] = useState(false);
+  const holdRow = useCallback((pane: AgentView, movable: boolean) => {
+    setHeld(pane);
+    setHeldMovable(movable);
+  }, []);
   const [reveal, setReveal] = useState<{ rowKey: string } | null>(null);
   const { refused: notPaired } = usePairing();
   const readOnly = isReadOnly(data.device) || notPaired;
+  // A drag in the list moves a pane among the panes of its tab (ADR 0202): where the front machine takes
+  // `POST /api/order` and this device may write. A member that does not answers `order.member_too_old` in a toast.
+  const orderRoute = useOrder(undefined);
+  const canMoveRows = canReorder({ route: orderRoute, writable: !readOnly && data.stale !== true });
 
   // THE FLOATING NEW BUTTON (DESIGN.md §1, M48 spec 01), on the Dashboard tab only: Crew and Files
   // are other lists, and a create entry over them would read as theirs. Drawn when this machine can
@@ -414,6 +430,12 @@ export function HomeRoute() {
   // Width classes include the height, keyboard and large-screen preference rules. Files and the
   // empty states use their original sized columns; the live dashboard uses its fluid canvas.
   const wide = useWidthClass() === "expanded";
+  // A pane's `open_space` (lib/space-landing.ts) lands on a space's column, and only the Dashboard view draws
+  // columns: Crew and Files stand in the way, so the view goes back to the Dashboard. Taken on arrival only.
+  useEffect(() => {
+    if (!wide || screenless || view === "dashboard" || peekSpaceLanding() === null) return;
+    setDashView("dashboard");
+  }, [wide, screenless, view, setDashView]);
   const [measureScroller, scrollerWidth] = useElementWidth<HTMLDivElement>(window.innerWidth, "client");
   const setScroller = useCallback(
     (el: HTMLDivElement | null) => {
@@ -530,7 +552,6 @@ export function HomeRoute() {
       blockedCount={blockedCount}
       readyUnseen={readyUnseen}
       hill={bar.hill}
-      hillNow={bar.hillNow}
       onOpenHill={() => nav.down(hillPath(data.scope))}
       tabbarParts={bar.tabbarParts}
       sessions={bar.sessions}
@@ -547,7 +568,7 @@ export function HomeRoute() {
       aria-label={bar.hill > 0 ? `${t("hill.title")}, ${tn("home.tabs.hill", bar.hill)}` : t("hill.title")}
       onClick={() => nav.down(hillPath(data.scope))}
     >
-      <Icon name={bar.hillNow ? "hill-now" : "hill"} className={cn("size-5", bar.hillNow && "text-status-working")} />
+      <Icon name="hill" className="size-5" />
       {bar.hill > 0 && (
         <span aria-hidden className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-sm bg-status-blocked px-1 text-[10px] leading-none font-semibold tabular-nums text-white">
           {bar.hill}
@@ -593,7 +614,7 @@ export function HomeRoute() {
             {/* The Actions palette (ADR 0165): this screen's commands and the panes to go to, in one list. */}
             <ActionsButton />
             <ServerSwitcher servers={data.servers} scope={data.scope} agents={data.agents} />
-            <SessionSwitcher sessions={sessionsHere} scope={data.scope} viewAll={data.viewAll} />
+            <SessionSwitcher sessions={sessionsHere} scope={data.scope} viewAll={data.viewAll} canWrite={!readOnly && data.stale !== true} onMoved={() => revalidator.revalidate()} />
           </>
         }
         rightTrail={<SettingsGear scope={data.scope} />}
@@ -712,7 +733,14 @@ export function HomeRoute() {
               {...(FORK_DASH_SUMMARY_CONTROLS_ON
                 ? { order: prefs.paneOrder, onOrderChange: setPaneOrder, onNeedsYouOnlyChange: setNeedsYouOnly }
                 : {})}
-              onHold={setHeld}
+              onHold={holdRow}
+              // Upstream 1.32, three separate capabilities, each its own prop so each can be gated on its own:
+              // the unseen square marks a session seen (ADR 0201 addendum, components/seen-mark-target.tsx),
+              {...(!readOnly && data.stale !== true ? { onSeen: () => void revalidator.revalidate() } : {})}
+              // a hold-and-drag moves a row across its space (ADR 0202),
+              {...(canMoveRows ? { onMove: (pane: AgentView, move) => sendMove(move, paneScope(data.scope, pane, data.servers, data.sessions), () => revalidator.revalidate()) } : {})}
+              // and a drop onto a row puts a session under another one (ADR 0205).
+              {...(!readOnly && data.stale !== true ? { onParent: (pane: AgentView, parent: AgentView | null) => sendParent(pane.paneId, parent?.paneId ?? null, paneScope(data.scope, pane, data.servers, data.sessions), () => revalidator.revalidate()) } : {})}
               // The empty dashboard's large "Start your first agent" card opens the same sheet.
               // FORK: no New page on this install (lib/fork-shape.ts `FORK_NEW_PAGE_ON`).
               onFirstStart={FORK_NEW_PAGE_ON && newOffered ? openNew : undefined}
@@ -758,9 +786,9 @@ export function HomeRoute() {
           <WideColumn width={columnWidth}><footer className="dashboard-footer">{footer}</footer></WideColumn>
         ) : wide ? (
           <WideColumn width={columnWidth}>
-            {/* Under the grid the foot lines stand in the first Space's column; under a centred column (Files, Crew,
-                the durable home, an empty dashboard) they centre with it. */}
-            <div className={cn((emptyHome || !gridList) && !filesWide && "mx-auto")} style={{ width: SPACE_WIDTH }}>
+            {/* The foot lines centre in the window, under the header's views control (ADR 0158, addenda 2026-11-23 and
+                2026-12-01); only the Files view keeps them on its column's left edge. */}
+            <div data-slot="wide-foot" className={cn(!filesWide && "mx-auto")} style={{ width: SPACE_WIDTH }}>
               <PhoneParts on>{footer}</PhoneParts>
             </div>
           </WideColumn>
@@ -822,6 +850,14 @@ export function HomeRoute() {
         onClosed={() => revalidator.revalidate()}
         herd={herd}
         onPinChange={(pane) => setReveal({ rowKey: paneRowKey(pane) })}
+        onSeenChange={() => revalidator.revalidate()}
+        // Put under another session, or out of its parent (ADR 0205), in the list's place order only.
+        {...(prefs.paneOrder === "place" ? { parent: { tabs: data.tabs } } : {})}
+        // Move up and down (ADR 0202): across the whole space, in the list's place order only. The list nests
+        // by space, so only unpinned roots of the space take part, and a child drawn under its parent has none (ADR 0204).
+        {...(held !== null && heldMovable
+          ? { move: { rows: treeSpaceMoveRows(herd.filter((p) => !pinMatcher(pins)(p)), held, workspaceGroupKey, data.tabs), axis: "y" as const } }
+          : {})}
       />
 
       {fabFloat && !sheetOpen && !keyboardOpen && (

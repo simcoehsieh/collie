@@ -57,7 +57,7 @@ export interface PathBrand extends BrandTile {
    *  future flattening would take, which for omp is the gradient's mid stop. */
   fg: string;
   /** Stops of the mark's own gradient, top-left → bottom-right, evenly spaced, for a brand whose
-   *  official mark IS a gradient (omp, muse). Not a contrast device: flat `#9B4DFF` on omp's tile measures
+   *  official mark IS a gradient (omp, muse, and agy as an approximation). Not a contrast device: flat `#9B4DFF` on omp's tile measures
    *  4.56:1 and would read fine. It is fidelity — flattening ships a mark omp itself never paints.
    *
    *  Two stops minimum, by type: one stop (or none) is a gradient that paints nothing, and a mark

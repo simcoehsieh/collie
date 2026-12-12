@@ -90,6 +90,10 @@ describe("AgentIcon", () => {
     ]);
   });
 
+  // FORK: upstream 1.32.0 pins its own Antigravity arch here ("one gradient mark on a white tile"). The
+  // fork keeps its own embedded Antigravity artwork (2026-09-13), pinned by "draws Antigravity as
+  // embedded artwork" above, so that test is not carried.
+
   // Two tiles share one document (the dashboard renders a column of them), so a shared gradient id
   // would point every mark at whichever tile mounted first.
   it("gives each mounted gradient tile its own id", () => {

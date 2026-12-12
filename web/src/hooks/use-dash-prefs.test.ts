@@ -55,6 +55,7 @@ describe("coerceDashPrefs", () => {
       transcriptFirst: true,
       zoomPill: null,
       pageZoom: true,
+      scrollClosesKeyboard: true,
       floatingThings: true,
       usageRow: "percent",
     });
@@ -111,6 +112,7 @@ describe("coerceDashPrefs", () => {
       transcriptFirst: false,
       zoomPill: "off",
       pageZoom: true,
+      scrollClosesKeyboard: true,
       floatingThings: true,
       usageRow: "percent",
     });
@@ -121,6 +123,12 @@ describe("coerceDashPrefs", () => {
     // The fork's own pins lived here until 1.14 took upstream's (lib/pins.ts, its own key). A blob a
     // device stored before then still carries the list; it is read by nothing and not kept.
     expect(coerceDashPrefs({ pinned: ["w1:p1"] })).not.toHaveProperty("pinned");
+  });
+
+  it("reads scrollClosesKeyboard as on unless a boolean false is stored", () => {
+    expect(coerceDashPrefs({}).scrollClosesKeyboard).toBe(true);
+    expect(coerceDashPrefs({ scrollClosesKeyboard: "no" }).scrollClosesKeyboard).toBe(true);
+    expect(coerceDashPrefs({ scrollClosesKeyboard: false }).scrollClosesKeyboard).toBe(false);
   });
 
   it("reads pageZoom as on unless a boolean false is stored", () => {
@@ -140,6 +148,8 @@ describe("coerceDashPrefs", () => {
     expect(coerceDashPrefs({ usageRow: "bars" }).usageRow).toBe("percent");
     expect(coerceDashPrefs({ usageRow: 3 }).usageRow).toBe("percent");
     expect(coerceDashPrefs({ usageRow: "dots" }).usageRow).toBe("dots");
+    expect(coerceDashPrefs({ usageRow: "off" }).usageRow).toBe("off");
+    expect(coerceDashPrefs({ usageRow: "OFF" }).usageRow).toBe("percent");
   });
 
   it("reads an unknown stored zoomPill as never chosen", () => {
@@ -274,6 +284,7 @@ describe("coerceDashPrefs", () => {
       transcriptFirst: true,
       zoomPill: null,
       pageZoom: true,
+      scrollClosesKeyboard: true,
       floatingThings: true,
       usageRow: "percent",
     });
@@ -320,6 +331,7 @@ describe("useDashPrefs", () => {
       transcriptFirst: true,
       zoomPill: null,
       pageZoom: true,
+      scrollClosesKeyboard: true,
       floatingThings: true,
       usageRow: "percent",
     });
@@ -380,6 +392,7 @@ describe("useDashPrefs", () => {
       transcriptFirst: true,
       zoomPill: "off",
       pageZoom: true,
+      scrollClosesKeyboard: true,
       floatingThings: true,
       usageRow: "dots",
     });

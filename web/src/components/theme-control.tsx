@@ -1,4 +1,5 @@
 import { Icon } from "@/components/icons/icon";
+import { PILL_HOVER } from "@/components/ui/button";
 import type { IconKey } from "@/components/icons/keys";
 
 import { Card } from "@/components/ui/card";
@@ -80,7 +81,7 @@ export function ThemeControl() {
                 // / 9.2:1 dark, so nothing is lost but the volume.
                 selected
                   ? "bg-control-on text-control-on-foreground"
-                  : "text-muted-foreground active:bg-muted",
+                  : `text-muted-foreground active:bg-muted ${PILL_HOVER}`,
               )}
             >
               <Icon name={option.icon} className="size-4 shrink-0" />

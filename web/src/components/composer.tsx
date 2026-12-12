@@ -5,6 +5,7 @@ import type {
   ChangeEvent,
   ClipboardEvent,
   CSSProperties,
+  FocusEvent,
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent,
   ReactNode,
@@ -42,7 +43,9 @@ import { KeyBoardEditor } from "@/components/key-board-editor";
 import { CommandPalette, useClaudeCommands } from "@/components/command-palette";
 import { SentSheet } from "@/components/sent-sheet";
 import { SuggestionStrip } from "@/components/suggestion-strip";
+import { useFileSuggestions } from "@/hooks/use-file-suggestions";
 import { useSentSuggestions } from "@/hooks/use-sent-suggestions";
+import { applyFileSuggestion, findAtToken, type FileSuggestion } from "@/lib/file-suggest";
 import { QuickActionsContent } from "@/components/quick-actions";
 import { useHarnessBarItems } from "@/components/harness-bar";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -136,6 +139,7 @@ import { isDestructiveInput } from "@/lib/destructive";
 import { asksSendAgain, forgetUnknownSend, rememberUnknownSend, SEND_AGAIN_CONFIRM_DELAY_MS, sendAgainId, sentForm } from "@/lib/send-again";
 import { useHostLabel } from "@/components/crew-provider";
 import { fitsDraftStore, loadDraftEntry, loadPutBack, saveDraft, savePutBack, type PutBackItem } from "@/lib/drafts";
+import { mergedDraft } from "@/lib/dequeue-words";
 import { clearIntent, clearIntentIfDraftChanged, loadIntent, saveIntent } from "@/lib/send-intent";
 import type { IntentId } from "@/lib/durable-control";
 import { wipeDevice } from "@/lib/wipe";
@@ -159,7 +163,7 @@ import { textToKeySequence } from "@/lib/key-queue";
 import { isLead, paneScopeKey, scopeKey, type Scope } from "@/lib/scope";
 import { closeTrouble, noteSend, openReport, streakIds, useTroubleOffer } from "@/lib/report/store";
 import { takeBeltIntent } from "@/lib/belt-intent";
-import type { PaneJob, PaneSubagent, PaneTodo, PinRow } from "@/lib/types";
+import type { PaneJob, PaneMention, PaneSubagent, PaneTodo, PinRow } from "@/lib/types";
 import { AgentsSheet, subagentName } from "@/components/agents-sheet";
 import { JobsSheet } from "@/components/jobs-sheet";
 import { PinsSheet } from "@/components/pins-sheet";
@@ -271,6 +275,21 @@ export interface ComposerHandle {
    * sends it by itself.
    */
   keepLine: (line: string) => void;
+  /**
+   * Take a message that has not gone out back into this box (ADR 0122, the 2026-11-22 addendum): Edit on the
+   * chat's waiting card or on the "Back in the box" card. The text goes in first, then one newline, then the
+   * draft the box already held, so nothing is dropped; the caret goes to the end. Where the box cannot take
+   * it (a sign-in code field, a prompt that does not echo, an open Undo window from the belt's X), the text
+   * goes onto the Put back notice instead, as `keepLine`'s does. Nothing sends it by itself.
+   */
+  takeIn: (text: string) => void;
+  /**
+   * Put `text` in the draft and focus the input, with the caret at the end: the agent's suggested prompts
+   * (ADR 0200). An empty draft becomes `text`; any other draft gets it appended after one space, so what the
+   * person had begun is kept. The rule every client follows (docs/api.md). It never sends, and it disarms
+   * "Type into terminal" rather than typing through it.
+   */
+  insertDraft: (text: string) => void;
 }
 
 /** A tap in an agent view: the screen's rev and the control path the bridge reads, and the words it names (display only). */
@@ -358,6 +377,19 @@ interface ComposerProps {
   isShell: boolean;
   /** The pane's folder, absolute. Sent (M61) lists "This folder" with it; absent, it offers the machine only. */
   cwd?: string | undefined;
+  /** The pane's folder relative to the Files root (ADR 0150), when known on the pane view. */
+  filesDir?: string | null | undefined;
+  /**
+   * The pane's harness form of a file reference, off the pane row (ADR 0203). The `@` strip offers files only
+   * with it, and a tap writes the path in that form. Absent: no strip, whatever is typed.
+   */
+  mention?: PaneMention | undefined;
+  /**
+   * Called with true while the strip over the box shows a typed token's chips (files for `@`, commands for `/`
+   * or `$`), and with false when it closes (ADR 0203: the strip belongs to the token under the caret, and the
+   * suggested-prompt chips stand down while it shows).
+   */
+  onTokenStrip?: ((open: boolean) => void) | undefined;
   /* NO `stale` HERE ANY MORE, and `status` NO LONGER DRAWS ANYTHING. The composer took the pane's
      state as a prop because the status band above the controls row drew it as a word; 1.9.0 replaced
      that band with the actions belt and the word went with it — the state is the pane header's and
@@ -805,7 +837,7 @@ function lockWordsFor(slot: SendSlot, unreachableWords: string): string | null {
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { paneId, instance, surface, starting = false, unreachableNote, scope, stopOffered = false, agent, canSteer, returnedDraft = false, isShell, cwd, status, gone, readOnly, composing, onAnswerDialog, dialogCard = false, text, terminalDraft, rawTerminalDraft, prefs, display, onSent, onOpenMessages, paneName, walkyLinked = false, onDeliverNow, held: heldRows, chatEntries, pullHandle, draftNoticeSlot, expandArea, changesPill, zoomPill, stale, hand = "right", layout = "field", aboveBelt, beltMarks, floatingHint, screen, todos, subagents, jobs, pins, agentView, onViewRequest, unreadState = null, onScreenUnread, onAnswerUnseen, onCannotTell, onCannotTellRing, cannotTellInView, heldScreen, olderMember },
+  { paneId, instance, surface, starting = false, unreachableNote, scope, stopOffered = false, agent, canSteer, returnedDraft = false, isShell, cwd, filesDir, mention, onTokenStrip, status, gone, readOnly, composing, onAnswerDialog, dialogCard = false, text, terminalDraft, rawTerminalDraft, prefs, display, onSent, onOpenMessages, paneName, walkyLinked = false, onDeliverNow, held: heldRows, chatEntries, pullHandle, draftNoticeSlot, expandArea, changesPill, zoomPill, stale, hand = "right", layout = "field", aboveBelt, beltMarks, floatingHint, screen, todos, subagents, jobs, pins, agentView, onViewRequest, unreadState = null, onScreenUnread, onAnswerUnseen, onCannotTell, onCannotTellRing, cannotTellInView, heldScreen, olderMember },
   ref,
 ) {
   const revalidator = useRevalidator();
@@ -936,6 +968,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // native picker took it) still puts its marker where the operator was. Null means "no caret
   // yet", which puts the marker at the end.
   const caretRef = useRef<number | null>(null);
+  const [atCaretState, setAtCaretState] = useState<{ paneKey: string; caret: number | null }>({
+    paneKey: "",
+    caret: null,
+  });
+  const [drillingToken, setDrillingToken] = useState<{ paneKey: string; start: number } | null>(null);
+  const suggestionStripRef = useRef<HTMLDivElement | null>(null);
   // Mirror of `input` for the write-through path: updateInput needs the previous value to apply a
   // functional update AND to persist the result, without either reading stale state or doing the
   // save inside a (double-invoked) state updater.
@@ -950,6 +988,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const scopeId = scopeKey(scope);
   // Report a problem (ADR 0123): this pane's failure streak, and whether this device offers the card.
   const reportKey = paneScopeKey(scope, paneId);
+  function syncCaret(caret: number | null, activeCaret: number | null = caret) {
+    caretRef.current = caret;
+    setAtCaretState({ paneKey: reportKey, caret: activeCaret });
+    if (activeCaret === null) setDrillingToken(null);
+  }
+  const resetAtCaretRef = useRef<() => void>(() => {});
   // FORK: no Report a problem on this install (lib/fork-shape.ts `FORK_REPORT_ON`): no streak is kept
   // and the three-failed-sends card above the box is never drawn.
   const reportOn = FORK_REPORT_ON && isLead(scope) && reportOfferOf(prefs);
@@ -1001,6 +1045,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
    */
   /** The draft field's change, for the box's field and the fullscreen editor's alike: one draft. */
   function onDraftChange(e: ChangeEvent<HTMLTextAreaElement>) {
+    const field = e.currentTarget;
+    const nextCaret = field.selectionStart === field.selectionEnd ? field.selectionStart : null;
+    const nextAt = findAtToken(field.value, nextCaret);
+    setDrillingToken((prev) =>
+      prev !== null && prev.paneKey === reportKey && nextAt !== null && nextAt.start === prev.start ? prev : null,
+    );
     rememberCaret(e);
     updateInput(e.target.value);
     noteOfflineKeystroke(e.target.value);
@@ -1063,7 +1113,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // This pane's Put back list, and never the outgoing pane's.
     setPutBackList(loadPutBack(scope, paneId));
     setHeldBackFull(false);
-    caretRef.current = null;
+    resetAtCaretRef.current();
     setPreviewDismissed(false); // it was about the pane we just left
     noticeNoEchoRef.current(null); // it described the pane we just left
   }, [scope, scopeId, paneId]);
@@ -1942,6 +1992,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const sendLineRef = useRef<(line: string) => Promise<boolean>>(() => Promise.resolve(false));
   const lineCanStartRef = useRef<() => boolean>(() => false);
   const keepLineRef = useRef<(line: string) => void>(() => undefined);
+  const takeInRef = useRef<(text: string) => void>(() => undefined);
+  const insertDraftRef = useRef<(text: string) => void>(() => undefined);
   useImperativeHandle(
     ref,
     () => ({
@@ -1964,6 +2016,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       sendLine: (line) => sendLineRef.current(line),
       lineCanStart: () => lineCanStartRef.current(),
       keepLine: (line) => keepLineRef.current(line),
+      takeIn: (taken) => takeInRef.current(taken),
+      insertDraft: (draft) => insertDraftRef.current(draft),
     }),
     [startMessage],
   );
@@ -2666,6 +2720,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     return refusal === null;
   };
   keepLineRef.current = (line) => giveBack({ draft: line, chips: [], pane: paneId, scope, line });
+  // The suggestion chips' tap (ADR 0200): the slash-command rule, read from this render so the draft is saved
+  // under the CURRENT pane, as the other handle members are.
+  insertDraftRef.current = insertCommand;
+  takeInRef.current = (taken) => {
+    // A code field, a prompt that does not echo, or an Undo window: no box to merge into. The notice keeps it.
+    if (noEchoRef.current !== null || secretFieldRef.current || clearedDraftRef.current !== null) {
+      putAside({ draft: taken, chips: [], pane: paneId, scope, line: taken });
+      return;
+    }
+    const draft = inputValueRef.current;
+    // The taken text first, in queue order, then the draft the person had begun; the chips stay where they are.
+    updateInput(mergedDraft(taken, draft));
+    focusInputEnd();
+  };
   sendViewTapRef.current = async (tap) => {
     const sent = await send(tap.words, false, undefined, tap);
     return { sent, ...viewAnswerRef.current };
@@ -2764,6 +2832,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       writeBack(back);
       return;
     }
+    putAside(back);
+  }
+  /** A text kept on its pane's Put back notice: appended to the stored list, shown at once when that pane is the one in view. */
+  function putAside(back: SentBack): void {
     // Appended to its pane's stored list, never in place of a text already there (the M102 review 3).
     const item: PutBackItem = { draft: back.draft, chips: [...back.chips], line: back.line };
     if (back.intent !== undefined) item.intent = back.intent;
@@ -2983,16 +3055,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
   }
 
-  // Cancel on a held send gives its words back: into this box when it is empty (text and chips), else into the
-  // stored draft of the pane they came from when that holds nothing. A box with words of its own is left alone.
+  // Cancel on a held send gives its words back on the road a text that did not go takes (`giveBack`, M104): into
+  // the box of the pane they came from when it is empty, else onto that pane's Put back notice, never merged into
+  // the words already there and never dropped (ADR 0122, the 2026-11-22 addendum). Cancel is not Edit.
   function returnHeldWords(words: string, fromPane: string) {
-    if (draftPaneRef.current.paneId !== fromPane) {
-      const stored = loadDraftEntry(scope, fromPane);
-      if (stored === null || (stored.text.trim() === "" && stored.attachments.length === 0)) saveDraft(scope, fromPane, words);
-      return;
-    }
-    if (inputValueRef.current.trim() !== "" || attachmentsRef.current.length > 0) return;
-    updateInput(words);
+    giveBack({ draft: words, chips: [], pane: fromPane, scope, line: words });
   }
 
   // A tap on an ended held row. Resend: a NEW request (a new id) that names the old one in `resendOf`
@@ -3184,7 +3251,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // The same slot and the same word-in-the-Send-button, asked of a line whose last send ended unknown.
   const confirmingAgain = sendConfirm.pending !== null && sendConfirm.pending === sendAgainId(confirmLine);
   const confirmingSend = confirmingDestructive || confirmingAgain;
-  // A modal ask owns the agent's keyboard: the Send slot and the placeholder say so (spec 10).
+  // A modal ask owns the agent's keyboard: the Send slot says so (spec 10). The placeholder stays the
+  // plain reply line (d3c647fb7, 2026-10-17): it names only the facts listed above `placeholderWords`.
   const askOwnsKeys = slot === "answer" && !direct.active;
   // FORK: one microphone, the fork's own control in the field beside Attach (see `micInField`), on an
   // empty box and over a draft alike. Upstream's second, draft-only mic beside Attach (issue 573) is
@@ -3540,8 +3608,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   useEffect(() => {
     mountedRef.current = true;
-    // Assigned here, not during render: abort only touches refs, so the first closure stays valid.
+    // Assigned here, not during render: both only touch refs and stable setters, so the first closure stays valid.
     abortEditRef.current = abortEdit;
+    resetAtCaretRef.current = () => {
+      caretRef.current = null;
+      setAtCaretState({ paneKey: "", caret: null });
+      setDrillingToken(null);
+    };
     return () => {
       mountedRef.current = false;
       abortEditRef.current();
@@ -3660,7 +3733,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const placed = insertMarker(inputValueRef.current, caret, markerFor(attachment));
     attachmentsRef.current = [...attachmentsRef.current, attachment];
     setAttachments(attachmentsRef.current);
-    caretRef.current = placed.caret;
+    syncCaret(placed.caret);
     updateInput(placed.text);
     focusInputAt(placed.caret);
   }
@@ -3720,7 +3793,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     revokePreview(attachment);
     attachmentsRef.current = attachmentsRef.current.filter((a) => a.n !== attachment.n);
     setAttachments(attachmentsRef.current);
-    caretRef.current = null;
+    syncCaret(null);
     updateInput(removeMarker(inputValueRef.current, markerFor(attachment)));
   }
 
@@ -3741,7 +3814,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const placed = insertMarker(inputValueRef.current, start, markerFor(attachment), end);
     attachmentsRef.current = [...attachmentsRef.current, attachment];
     setAttachments(attachmentsRef.current);
-    caretRef.current = placed.caret;
+    syncCaret(placed.caret);
     updateInput(placed.text);
     focusInputAt(placed.caret);
   }
@@ -3763,7 +3836,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     attachmentsRef.current = attachmentsRef.current.filter((a) => a.n !== n);
     setAttachments(attachmentsRef.current);
     const expanded = expandAttachmentInText(inputValueRef.current, target);
-    caretRef.current = expanded.length;
+    syncCaret(expanded.length);
+    setDrillingToken(null);
     updateInput(expanded);
     focusInputEnd();
   }
@@ -3773,7 +3847,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     for (const attachment of attachmentsRef.current) revokePreview(attachment);
     attachmentsRef.current = [];
     setAttachments([]);
-    caretRef.current = null;
+    syncCaret(null);
     updateInput("");
   }
 
@@ -3799,7 +3873,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     sendConfirm.reset();
     attachmentsRef.current = [];
     setAttachments([]);
-    caretRef.current = null;
+    syncCaret(null);
     // Through the write-through, so the stored entry goes in the same tick (lib/drafts.ts drops the
     // key for an empty draft), and it restarts the chip numbering as a send does.
     updateInput("");
@@ -3879,7 +3953,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     attachmentsRef.current = held.attachments;
     setAttachments(held.attachments);
     nextAttachmentRef.current = held.next;
-    caretRef.current = held.caret;
+    syncCaret(held.caret);
+    setDrillingToken(null);
     updateInput(held.text);
     // The caret goes back where it stood, but only into a field that still has focus: focusing it
     // here would raise a keyboard the operator had put away. Deferred, as every caret move in this
@@ -3942,7 +4017,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   /** Remember the caret whenever the field reports one, so a marker can land there later. */
   function rememberCaret(e: { currentTarget: HTMLTextAreaElement }) {
-    caretRef.current = e.currentTarget.selectionStart;
+    const start = e.currentTarget.selectionStart;
+    syncCaret(start, start === e.currentTarget.selectionEnd ? start : null);
   }
 
   // Images wait for the sheet: a preview with Attach (the original bytes) and Edit. Anything else keeps the old path: refuse locally, then upload.
@@ -4205,6 +4281,51 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     };
   }, [expandWanted, expandShown]);
   const expandedOpen = expanded && !direct.active && !locked && expandArea !== undefined && expandArea !== null;
+  const atCaret = atCaretState.paneKey === reportKey ? atCaretState.caret : null;
+  // ADR 0203: only a pane whose harness form of a file reference the bridge named; absent offers nothing.
+  const canSuggestFiles =
+    mention !== undefined && boxFocused && !isShell && !locked && !startHeld && !secretField && !confirmingSend && !direct.active && !dialogCard && !expandedOpen;
+  const activeAt = useMemo(
+    () => (canSuggestFiles ? findAtToken(input, atCaret) : null),
+    [canSuggestFiles, input, atCaret],
+  );
+  const fileSuggest = useFileSuggestions({ activeAt, paneId, scope, cwd, filesDir, mention });
+  const holdFileStripOpen =
+    drillingToken?.paneKey === reportKey &&
+    activeAt !== null &&
+    drillingToken.start === activeAt.start &&
+    fileSuggest.loading;
+  // The strip over the box shows a typed token's chips: the same rule the branches below draw it by (ADR 0203).
+  const fileStripOpen = activeAt !== null && (fileSuggest.suggestions.length > 0 || holdFileStripOpen);
+  const tokenStripOpen = !isShell && (activeAt !== null ? fileStripOpen : commandSuggestions.length > 0);
+  const onTokenStripRef = useRef(onTokenStrip);
+  onTokenStripRef.current = onTokenStrip;
+  useEffect(() => {
+    onTokenStripRef.current?.(tokenStripOpen);
+  }, [tokenStripOpen]);
+  useEffect(() => () => onTokenStripRef.current?.(false), []);
+  function selectFileSuggestion(file: FileSuggestion) {
+    if (activeAt === null || startHeld) return;
+    direct.deactivateSilently();
+    const placed = applyFileSuggestion(inputValueRef.current, activeAt, file);
+    // Return focus before React re-renders so a keyboard-focused chip unmounting during an uncached
+    // folder drill never drops focus to `document.body`.
+    inputRef.current?.focus();
+    syncCaret(placed.caret);
+    setDrillingToken(file.isDir ? { paneKey: reportKey, start: activeAt.start } : null);
+    updateInput(placed.text);
+    focusInputAt(placed.caret);
+  }
+  function onSuggestionStripBlur(e: FocusEvent<HTMLButtonElement>) {
+    const next = e.relatedTarget;
+    if (
+      next instanceof Node &&
+      (next === inputRef.current || suggestionStripRef.current?.contains(next) === true)
+    ) {
+      return;
+    }
+    setBoxFocused(false);
+  }
   useEffect(() => {
     setExpanded(false);
   }, [paneId]);
@@ -4217,6 +4338,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const caret = expandedRef.current;
     flushSync(() => setExpanded(false));
     moveCaret(caret, inputRef.current);
+    const field = inputRef.current;
+    if (field !== null) {
+      syncCaret(
+        field.selectionStart,
+        field.selectionStart === field.selectionEnd ? field.selectionStart : null,
+      );
+    }
   }
   function sendExpanded() {
     closeExpanded();
@@ -5046,10 +5174,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             round, docked at the field's right edge, and it cost 60px of typing width on a crew,
             out of the widest part of the composer. It answers the same question from the belt
             above, which is equally at the write surface and costs the draft nothing. */}
-        {/* THE SUGGESTION STRIP, directly above the box: one row, one look, one source per pane.
+        {/* THE SUGGESTION STRIP, directly above the box: one row, one look, one active source at a time.
             A shell pane offers lines sent before (M61), only while the box has focus and the Settings
             switch is on; not with "Type into terminal" armed (the box is not where the words go), a
-            dialog card up, a locked composer or a chip in the box. An agent pane offers its own
+            dialog card up, a locked composer or a chip in the box. An agent pane offers folders and
+            files from the pane's folder for an active `@` token (#757, ADR 0150), else its own
             commands for a typed `/` or `$` token (#475), whatever that switch says; a tap fills and
             never sends. */}
         {isShell ? (
@@ -5057,13 +5186,30 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <SuggestionStrip
               open={boxFocused && !direct.active && !dialogCard && !locked && attachments.length === 0}
               typed={input}
+              containerRef={suggestionStripRef}
+              onBlur={onSuggestionStripBlur}
               source={{ kind: "sent", lines: suggestions.lines, onPick: pickSent, onAll: () => setSentOpen(true) }}
             />
           )
+        ) : activeAt !== null ? (
+          <SuggestionStrip
+            open={fileStripOpen}
+            typed={input}
+            containerRef={suggestionStripRef}
+            onBlur={onSuggestionStripBlur}
+            source={{
+              kind: "files",
+              files: fileSuggest.suggestions,
+              holdOpen: holdFileStripOpen,
+              onPick: selectFileSuggestion,
+            }}
+          />
         ) : (
           <SuggestionStrip
             open={commandSuggestions.length > 0}
             typed={input}
+            containerRef={suggestionStripRef}
+            onBlur={onSuggestionStripBlur}
             source={{ kind: "commands", commands: commandSuggestions, onPick: selectSuggestion }}
           />
         )}
@@ -5181,10 +5327,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             onCut={startHeld ? (e) => e.preventDefault() : undefined}
             onDrop={startHeld ? (e) => e.preventDefault() : undefined}
             onSelect={direct.active ? undefined : rememberCaret}
-            onFocus={() => setBoxFocused(true)}
-            onBlur={(e) => {
-              setBoxFocused(false);
+            onFocus={(e) => {
+              setBoxFocused(true);
               if (!direct.active) rememberCaret(e);
+            }}
+            onBlur={(e) => {
+              if (!direct.active) rememberCaret(e);
+              const next = e.relatedTarget;
+              if (next instanceof Node && suggestionStripRef.current?.contains(next) === true) return;
+              setBoxFocused(false);
             }}
             onCompositionStart={direct.active ? direct.onCompositionStart : undefined}
             onCompositionEnd={direct.active ? direct.onCompositionEnd : undefined}

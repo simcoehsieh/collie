@@ -170,6 +170,12 @@ export interface DashPrefs {
    */
   pageZoom: boolean;
   /**
+   * Whether a finger scroll towards older text in a pane closes the soft keyboard while the reply box
+   * has focus (hooks/use-reading-releases-keyboard.ts). ON by default, as designed on 2026-11-07; off keeps
+   * the keyboard up while the person reads back and goes on typing.
+   */
+  scrollClosesKeyboard: boolean;
+  /**
    * How the usage row of a session draws its gauges: a whole `percent` (the default) or five `dots`
    * (lib/usage-row.ts). Read by the model tag, wherever it is drawn (components/model-tag.tsx).
    */
@@ -219,6 +225,7 @@ const DEFAULTS: DashPrefs = {
   transcriptFirst: true,
   zoomPill: null,
   pageZoom: true,
+  scrollClosesKeyboard: true,
   usageRow: DEFAULT_USAGE_ROW,
   floatingThings: true,
 };
@@ -308,6 +315,7 @@ export function coerceDashPrefs(raw: JsonValue | undefined): DashPrefs {
     transcriptFirst: asJsonBoolean(p.transcriptFirst) ?? DEFAULTS.transcriptFirst,
     zoomPill: coerceZoomPill(p.zoomPill),
     pageZoom: asJsonBoolean(p.pageZoom) ?? DEFAULTS.pageZoom,
+    scrollClosesKeyboard: asJsonBoolean(p.scrollClosesKeyboard) ?? DEFAULTS.scrollClosesKeyboard,
     usageRow: coerceUsageRow(p.usageRow),
     floatingThings: asJsonBoolean(p.floatingThings) ?? DEFAULTS.floatingThings,
   };
@@ -431,6 +439,7 @@ export interface UseDashPrefsReturn {
   setPaneView: (view: PaneView) => void;
   setZoomPill: (choice: ZoomPill) => void;
   setPageZoom: (on: boolean) => void;
+  setScrollClosesKeyboard: (on: boolean) => void;
   setUsageRow: (choice: UsageRow) => void;
   setFloatingThings: (on: boolean) => void;
 }
@@ -472,6 +481,10 @@ export function useDashPrefs(): UseDashPrefsReturn {
   const setPaneOrder = useCallback((paneOrder: PaneOrder) => updateDashPrefs({ paneOrder }), []);
   const setPaneView = useCallback((paneView: PaneView) => updateDashPrefs({ paneView }), []);
   const setZoomPill = useCallback((zoomPill: ZoomPill) => updateDashPrefs({ zoomPill }), []);
+  const setScrollClosesKeyboard = useCallback(
+    (scrollClosesKeyboard: boolean) => updateDashPrefs({ scrollClosesKeyboard }),
+    [],
+  );
 
   const setIsolatedSpaces = useCallback(
     (keys: readonly string[]) => updateDashPrefs({ isolatedSpaces: [...new Set(keys)] }),
@@ -512,6 +525,7 @@ export function useDashPrefs(): UseDashPrefsReturn {
     setPaneView,
     setZoomPill,
     setPageZoom,
+    setScrollClosesKeyboard,
     setUsageRow,
     setFloatingThings,
   };

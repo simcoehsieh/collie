@@ -38,7 +38,7 @@ import type { BridgeConfig, LaunchersResponse, QuotaResponse, SnapshotResponse }
  * `ts` is zeroed because it is stamped per call and would otherwise make every body unique; the
  * client learns the time from the body it gets, and a 304 tells it nothing it needed.
  */
-export function snapshotEtagOf(body: SnapshotResponse): string {
+export function snapshotEtagOf(body: SnapshotResponse | object): string {
   return computeEtag(JSON.stringify({ ...body, ts: 0 }));
 }
 
