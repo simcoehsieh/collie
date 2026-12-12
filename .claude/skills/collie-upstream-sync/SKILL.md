@@ -426,6 +426,8 @@ Only once those pass:
 cd ~/git/collie
 bash scripts/collie-ctl.sh build     # not optional: git carries neither bin/ nor web/dist/
 ./bin/collie restart
+./bin/collie restart --instance collie-hc   # the herdr-core member runs from this same install; its old bridge stays
+                                            # in memory until restarted (2026-12-12: every pane lives on it)
 ./bin/collie version                 # matches the merged release
 # SUPERVISED, and ONE bridge: launchd's pid is the one on the port, and no other bridge runs
 launchctl print gui/$(id -u)/herdr.collie | grep -E '^\s*pid ='
@@ -434,7 +436,8 @@ ps -axo pid,command | grep '_exec-bridge' | grep -v grep
 ./bin/collie doctor --plain          # `update-source` stays red on a fork; that one is expected
 curl -s http://127.0.0.1:4318/sw.js | grep -c push.apple.com   # 1 = the iOS push patch survived
 # 1 = the redesign's skin.css is in the shipped stylesheet (FORK.md → "The redesign")
-curl -s http://127.0.0.1:4318/ | grep -o 'assets/[^"]*\.css' | head -1 | xargs -I{} curl -s http://127.0.0.1:4318/{} | grep -c 'data-slot=mirror'
+# Every stylesheet the page links, summed: since 1.32.2 a lazy markdown chunk's CSS is linked first.
+curl -s http://127.0.0.1:4318/ | grep -o 'assets/[^"]*\.css' | xargs -I{} curl -s http://127.0.0.1:4318/{} | grep -c 'data-slot=mirror'
 # The fork's own /api routes must answer a PAIRED caller. Since 1.29.0 the local secret is NOT one: it
 # reaches only LOCAL_KEY_ROUTES (bridge/local-key.ts) and gets `403 local.no_text` on /api/quota and
 # /api/docs, which proves nothing either way. From 1.19.2 to 2026-10-25 upstream's default-closed 404 sat
