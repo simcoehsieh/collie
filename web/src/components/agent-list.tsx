@@ -505,6 +505,35 @@ export const AgentList = memo(function AgentList({
   // On a large screen the route centres an empty state in the window (ADR 0158, addendum 2026-11-21), so the
   // phone's tall top air would only push it off the middle.
   const emptyPad = wide === undefined ? "py-24" : "py-6";
+  // FORK: above the empty-list returns below. The fork returns early for an empty dashboard, and a hook after
+  // that return made the first render with panes call one hook more (React #310 on the phone, 2026-12-15).
+  // HOLD, THEN DRAG a row across its whole space (ADR 0202), in place order only: a row's list is its space on
+  // its machine and in its session, so a drop never crosses a space (`data-order-group`). Within one group a pane id is
+  // unique, so the row's key is the pane id and `data-order-tab` carries its tab for pane vs tab moves.
+  // `onMove` is given only where the machine takes the route and this device may write (routes/home.tsx, `canReorder`).
+  const movable = onMove !== undefined && order === "place";
+  const paneOfKey = (key: string, group: string | undefined) => [...agents, ...shellPanes].find((p) => p.paneId === key && orderGroupOf(p) === group);
+  // A drop that changes the tree (ADR 0205) is a second thing a hold-and-drag does, so the drag is on for it too.
+  const parentable = onParent !== undefined && order === "place";
+  const reorder = useReorderDrag({
+    axis: "y",
+    enabled: movable || parentable,
+    scroller: () => (document.scrollingElement instanceof HTMLElement ? document.scrollingElement : null),
+    onSpaceMove: (key, move, group) => {
+      const pane = paneOfKey(key, group);
+      return pane === undefined ? undefined : onMove?.(pane, move);
+    },
+    onParent: (key, parent, group) => {
+      const pane = paneOfKey(key, group);
+      const target = parent === null ? null : paneOfKey(parent, group);
+      return pane === undefined || target === undefined ? false : onParent?.(pane, target);
+    },
+    // A row that can move opens its menu from the list's hold (hooks/use-row-hold.ts): at the lift of a still hold.
+    onMenu: (key, group) => {
+      const pane = paneOfKey(key, group);
+      if (pane !== undefined) onHold?.(pane, true);
+    },
+  });
   if (agents.length === 0 && shellPanes.length === 0) {
     if (!emptyState) return null;
     // "No agents running." is a claim about the herd, and only the bridge can make it. A stale render
@@ -597,33 +626,6 @@ export const AgentList = memo(function AgentList({
   // change never moves a row or a group, because the operator finds a pane by where it sits, and the urgent sections that used to pull a pane to the top broke exactly
   // that. Urgency is a MARK now, never a position: a full-row wash, a lit heading, a lit chip, and
   // the one summary line. Push and the badge carry the alarm; this screen answers "where".
-  // HOLD, THEN DRAG a row across its whole space (ADR 0202), in place order only: a row's list is its space on
-  // its machine and in its session, so a drop never crosses a space (`data-order-group`). Within one group a pane id is
-  // unique, so the row's key is the pane id and `data-order-tab` carries its tab for pane vs tab moves.
-  // `onMove` is given only where the machine takes the route and this device may write (routes/home.tsx, `canReorder`).
-  const movable = onMove !== undefined && order === "place";
-  const paneOfKey = (key: string, group: string | undefined) => [...agents, ...shellPanes].find((p) => p.paneId === key && orderGroupOf(p) === group);
-  // A drop that changes the tree (ADR 0205) is a second thing a hold-and-drag does, so the drag is on for it too.
-  const parentable = onParent !== undefined && order === "place";
-  const reorder = useReorderDrag({
-    axis: "y",
-    enabled: movable || parentable,
-    scroller: () => (document.scrollingElement instanceof HTMLElement ? document.scrollingElement : null),
-    onSpaceMove: (key, move, group) => {
-      const pane = paneOfKey(key, group);
-      return pane === undefined ? undefined : onMove?.(pane, move);
-    },
-    onParent: (key, parent, group) => {
-      const pane = paneOfKey(key, group);
-      const target = parent === null ? null : paneOfKey(parent, group);
-      return pane === undefined || target === undefined ? false : onParent?.(pane, target);
-    },
-    // A row that can move opens its menu from the list's hold (hooks/use-row-hold.ts): at the lift of a still hold.
-    onMenu: (key, group) => {
-      const pane = paneOfKey(key, group);
-      if (pane !== undefined) onHold?.(pane, true);
-    },
-  });
   const all = triage(agents);
   const attention = all.filter((s) => ATTENTION.has(s.key) && s.agents.length > 0);
   const groupScope = {
