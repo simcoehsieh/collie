@@ -357,6 +357,10 @@ merged tree first, ship second.
 ```bash
 cd ~/git/collie
 bun run typecheck && (cd web && bun run typecheck)   # BOTH: the root one skips web/'s test files
+# Hook order. The fork returns early in components upstream did not (the empty dashboard), so a hook that
+# upstream adds below such a return type-checks, passes upstream's tests and crashes the phone with React
+# #310 (2026-12-15, useReorderDrag in agent-list.tsx). Every hit in a merged file is the merge's to fix:
+(cd web && bunx oxlint -A all --react-plugin -D react-hooks/rules-of-hooks src | grep rules-of-hooks)
 cd web && bun run vitest run src/lib/push-decision.test.ts src/lib/  # the areas the merge touched
 ```
 
