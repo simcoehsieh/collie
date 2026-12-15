@@ -3367,6 +3367,22 @@
   "frame": null
  },
  {
+  "fixture": "claude--v2337-survey-effort-row-plain--w200.txt",
+  "frame": {
+   "top": 6,
+   "prompt": 7,
+   "bottom": 8,
+   "label": "main",
+   "text": "",
+   "placeholder": false,
+   "status": {
+    "first": 9,
+    "last": 9
+   },
+   "footer": null
+  }
+ },
+ {
   "fixture": "claude--wizard-multiselect-checked.txt",
   "frame": null
  },

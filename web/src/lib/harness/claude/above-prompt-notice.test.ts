@@ -283,6 +283,21 @@ describe("the rating survey above the box", () => {
     });
   }
 
+  // FORK (2026-12-15): Claude Code 2.1.337 draws its effort level, `● high · /effort`, right-aligned on the row
+  // between the survey's keys and the box. That row was no notice gap, so the survey stayed text on the phone and
+  // no tap could answer it.
+  it("lifts the 2.1.337 survey over the right-aligned effort field as the same card", () => {
+    const name = "claude--v2337-survey-effort-row-plain--w200.txt";
+    const card = cardOf(lines(name));
+    expect(card.menu.title).toBe("How is Claude doing this session? (optional)");
+    expect(card.menu.actions).toEqual(SURVEY_KEYS);
+    expect(card.menu.liveBox).toEqual({ draft: false });
+    expect(claudeAdapter.composerReady?.(lines(name))).toBe(true);
+    expect(claudeBuildBlocks(lines(name)).some(blockOwnsKeyboard)).toBe(false);
+    const region = card.menu.signature.split("\n").map((row) => row.trimEnd());
+    expect(region[2]).toMatch(/^ +● high · \/effort$/u);
+  });
+
   it("lifts the 2.1.278 capture's survey the same way", () => {
     const card = cardOf(lines(OLD));
     expect(card.menu.title).toBe("How is Claude doing this session? (optional)");

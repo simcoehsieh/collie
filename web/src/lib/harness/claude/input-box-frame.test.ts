@@ -147,6 +147,8 @@ describe("parity with the old walk on the real corpus", () => {
     // Claude Code 2.1.317: the rating survey over the right-aligned `N% until auto-compact` row (issue 705), styled and plain.
     "claude--v2317-survey-context-row--w160.txt",
     "claude--v2317-survey-context-row-plain--w160.txt",
+    // FORK: 2.1.337, the survey over the right-aligned `● high · /effort` field (2026-12-15).
+    "claude--v2337-survey-effort-row-plain--w200.txt",
     // Claude Code 2.1.317 with the next-steps plugin: a ghost suggestion in the box, the cursor on its first letter (discussion 659).
     "claude--v2317-next-steps-suggestions-empty-box--w100.txt",
     "claude--v2317-next-steps-suggestions-one-line-draft--w100.txt",

@@ -1203,6 +1203,8 @@ describe("real corpus — pinned so any change to the walk shows up as a diff", 
     // Claude Code 2.1.317: the rating survey over the right-aligned `N% until auto-compact` row (issue 705), styled and plain.
     { fixture: "v2317-survey-context-row--w160", statusRows: 1, draft: null, stripped: 4 },
     { fixture: "v2317-survey-context-row-plain--w160", statusRows: 1, draft: null, stripped: 4 },
+    // FORK: 2.1.337, the survey over the right-aligned `● high · /effort` field (2026-12-15).
+    { fixture: "v2337-survey-effort-row-plain--w200", statusRows: 1, draft: null, stripped: 5 },
     // Claude Code 2.1.317 with the next-steps plugin: a dim ghost suggestion in the box under the `next:` rows, the cursor on its first letter (discussion 659, 2026-11-03).
     { fixture: "v2317-next-steps-suggestions-empty-box--w100", statusRows: 1, draft: null, stripped: 5 },
     { fixture: "v2317-next-steps-suggestions-one-line-draft--w100", statusRows: 1, draft: "also add a docstring", stripped: 5 },
