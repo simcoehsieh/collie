@@ -140,7 +140,7 @@ first-start card button, no "Branch off" in the pane menu; `FORK_NEW_PAGE_ON` in
 home mark; `FORK_BRANCH_LABEL_ON`, `FORK_MODEL_TAG_ON`, `FORK_MARK_LOST_BADGE_ON`), **no Tasks pill, Screen
 pill or theme picker, no release line, no dev viewport line, no Report a problem, no two-finger pane navigation, no model-tag dots, no new default look, no Zoom pill row** (1.23–1.27; `FORK_REPORT_ON`, `FORK_PANE_NAV_ON`, `FORK_NEW_LOOK_ON`, `FORK_ZOOM_PILL_CHOICE_ON`; the large-screen layout is ON, `FORK_WIDE_LAYOUT_ON = true`, by the operator's 2026-11-02 choice; `FORK_BELT_TASKS_ON`,
 `FORK_BELT_SCREEN_ON`, `FORK_THEMES_ON`, `FORK_VIEWPORT_STAMP_ON`, the release line under
-`MAINTAINER_MANAGED_UPDATES`; the subagents mark sits under `FORK_BELT_PINS_ON`), **the
+`MAINTAINER_MANAGED_UPDATES`; no "Add a pane" column at the end of the wide strip, `FORK_WIDE_ADD_COLUMN_ON`; the subagents mark sits under `FORK_BELT_PINS_ON`), **the
 first-run screen's standing shape** (it never opens; a `TOUR_VERSION` bump must stay silent and
 Settings has no row for it) and **the composer's standing shape on a physical keyboard** (an empty box
 sends its keys to the pane, a box with text is a message Enter sends, a `/` over an empty box

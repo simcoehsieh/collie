@@ -619,3 +619,11 @@ show a notification on iOS). The row stays on file; `usePushSetup` re-registers 
 binds it again. The device check (`setDeviceCheck`) is back to a label-only question: an Access label
 is gone when its email leaves the allowlist or the switch is off. Pinned in
 `bridge/push-access-binding.test.ts`.
+
+## No "Add a pane" column on the wide strip (2026-12-15)
+
+The large-screen layout ends its strip of pane columns with a dashed "Add a pane" column, so a sideways
+scroll past the last pane opened a column of empty space. The operator opens panes from the sidebar and
+asked for it gone. `FORK_WIDE_ADD_COLUMN_ON` in `lib/fork-shape.ts` is off here: `wide-layout.tsx` draws
+no add column and `stripGeometry` measures no add width, so the scroll range, snaps and position line end
+at the last pane. Pinned by `lib/wide-layout.fork-add-column.test.ts`.
