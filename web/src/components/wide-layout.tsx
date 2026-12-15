@@ -96,6 +96,7 @@ import { useShortcutMode } from "@/lib/shortcuts/state";
 import { SpaceActionsSheet } from "@/components/space-actions-sheet";
 import { useMuxDeclared } from "@/lib/mux-capability";
 import { setSidebarOpen, setSpaceStrip, spaceStrip, useSidebarOpen, useSpaceStrips } from "@/lib/wide-layout-store";
+import { FORK_WIDE_ADD_COLUMN_ON } from "@/lib/fork-shape";
 
 // THE PANE SCREEN ON A LARGE SCREEN (ADR 0120). From 600px wide, and only on `pane/:paneId`, the
 // screen is a sidebar beside a strip of columns, after the niri window manager: each space keeps its
@@ -858,7 +859,7 @@ export function WideLayout({ widthClass, paneId, scope, agent, focused, fold = "
               // The fold's gutter between the two columns of a book: no column stands on the hinge.
               return segment === "right" ? [<span key="fold-gutter" aria-hidden data-slot="fold-gutter" className="fold-gutter shrink-0" />, column] : [column];
             })}
-            {!book && (
+            {!book && FORK_WIDE_ADD_COLUMN_ON && (
               <div data-slot="add-column" className={cn("flex h-full shrink-0 p-3", COLUMN_SNAP_CLASSES)} style={{ flex: `0 0 ${addWidth}px` }}>
                 <div className="flex min-w-0 flex-1 items-center justify-center rounded-md border border-dashed border-rule">
                   {/* `sticky`: while only part of the add column is in view, the "+" moves along inside it

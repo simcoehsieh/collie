@@ -21,6 +21,7 @@ import { paneScope } from "@/lib/hosts";
 import { groupPanesByWorkspace, type GroupOptions, type WorkspaceGroup } from "@/lib/pane-groups";
 import { paneScopeKey, scopeKey, type Scope } from "@/lib/scope";
 import type { AgentView, ServerSummary, SessionSummary } from "@/lib/types";
+import { FORK_WIDE_ADD_COLUMN_ON } from "@/lib/fork-shape";
 
 // ── Width classes ───────────────────────────────────────────────────────────────────────────────
 
@@ -371,7 +372,9 @@ export function stripGeometry(fractions: readonly number[], stripWidth: number, 
     lefts.push(at);
     at += w;
   }
-  const addWidth = Math.max(minPane, (1 - (fractions.at(-1) ?? 1)) * stripWidth);
+  // FORK: with the add column off (FORK_WIDE_ADD_COLUMN_ON) the strip ends at its last pane, so the scroll range,
+  // the snap targets and the position line all measure no add column.
+  const addWidth = FORK_WIDE_ADD_COLUMN_ON ? Math.max(minPane, (1 - (fractions.at(-1) ?? 1)) * stripWidth) : 0;
   return { lefts, widths, addWidth, contentWidth: at + addWidth };
 }
 

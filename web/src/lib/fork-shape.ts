@@ -121,3 +121,9 @@ export const FORK_PHONE_ROWS_ON: boolean = import.meta.env.MODE === "test";
 // it gone. Off here, the dashboard row draws no host chip; the cache reading keeps its place. The pane
 // header, the action sheets and the write surfaces still name the machine. Tests run with upstream's row.
 export const FORK_ROW_HOST_ON: boolean = import.meta.env.MODE === "test";
+
+// FORK: NO "ADD A PANE" COLUMN AT THE END OF THE WIDE STRIP (2026-12-15). The large-screen layout ends its
+// strip of pane columns with a dashed "Add a pane" column, so a sideways scroll past the last pane opened a
+// column of empty space; the operator opens panes from the sidebar and asked for it gone. Off here, the strip
+// ends at its last pane. Tests run with upstream's strip.
+export const FORK_WIDE_ADD_COLUMN_ON: boolean = import.meta.env.MODE === "test";

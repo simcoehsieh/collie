@@ -135,11 +135,16 @@ const ChatMessageList = React.forwardRef<ChatMessageListHandle, ChatMessageListP
       <div className="relative h-full min-w-0 w-full">
         {/* Block scrollport (not flex-col): flex children with overflow-x-auto can shrink and steal
             vertical scrolling from this container — see ansi-output preClass. */}
+        {/* FORK: `relative` makes this scrollport the containing block of what it scrolls. A well's `sr-only`
+            label is `position: absolute`; with no positioned ancestor inside the scrollport it was placed against
+            the pane's own scroller, escaped this clip and stretched that scroller by the transcript's whole height,
+            so a wheel over a short pane scrolled into a page of blank (2026-12-15, the wide layout). */}
         <div
           ref={scrollRef}
           onScroll={onScroll}
+          data-slot="chat-scrollport"
           className={cn(
-            "h-full min-w-0 w-full overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-4",
+            "relative h-full min-w-0 w-full overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-4",
             clearBand !== undefined && bandStyle !== undefined && BAND_INSET_CLASS,
             className,
           )}

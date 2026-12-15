@@ -204,3 +204,22 @@ describe("ChatMessageList: the cards and the tag share one room", () => {
     expect(away(undefined)).toBe("");
   });
 });
+
+// FORK (2026-12-15): the scrollport is the containing block of what it scrolls. A well's `sr-only` label is
+// `position: absolute`; with no positioned ancestor inside the scrollport it escaped the clip and stretched the
+// pane's own scroller by the transcript's height, so the wide layout scrolled into a page of blank.
+describe("the chat scrollport contains its absolute children", () => {
+  it("is positioned, so an sr-only label inside a turn cannot stretch the scroller around it", () => {
+    const { container } = render(
+      <ChatMessageList>
+        <div>
+          <span className="sr-only">You</span>hello
+        </div>
+      </ChatMessageList>,
+    );
+    const port = container.querySelector<HTMLElement>('[data-slot="chat-scrollport"]');
+    expect(port).not.toBeNull();
+    expect(port!.className.split(/\s+/u)).toContain("relative");
+    expect(port!.contains(container.querySelector(".sr-only"))).toBe(true);
+  });
+});
