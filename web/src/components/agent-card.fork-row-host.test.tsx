@@ -1,7 +1,7 @@
 // FORK: no machine name on a dashboard row (lib/fork-shape.ts `FORK_ROW_HOST_ON`). Every pane this
 // install shows lives on one crew member, so the row's "⊟ <host>" said the same thing on every line.
-// This file turns the gate off and pins that a crew row draws no host chip while the pane header's own
-// chip (PaneMeta without hostInHeading) still names the machine.
+// This file turns the gate off and pins that a crew row draws no host chip while PaneMeta without
+// hostInHeading still names the machine (the header's own gate is FORK_HEADER_HOST_ON).
 
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -27,7 +27,7 @@ describe("the dashboard row without the machine name (fork)", () => {
     expect(screen.queryAllByLabelText(/host:/i)).toHaveLength(0);
   });
 
-  it("still names the machine where the header draws it", () => {
+  it("still names the machine where PaneMeta is not told the heading has it", () => {
     const host = fixtureServers[1]!.id;
     render(<PaneMeta host={host} cache={undefined} />, { wrapper: crew });
     expect(screen.queryAllByLabelText(/host:/i)).toHaveLength(1);

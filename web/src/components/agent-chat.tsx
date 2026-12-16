@@ -229,6 +229,7 @@ import { ArtifactCountChip } from "@/components/artifact-card";
 import { artifactsForPane, latestVersions, useArtifacts } from "@/lib/artifacts";
 import {
   FORK_BRANCH_LABEL_ON,
+  FORK_HEADER_HOST_ON,
   FORK_HEADER_NAME_TAP_ON,
   FORK_MODEL_TAG_ON,
   FORK_NEW_PAGE_ON,
@@ -3462,6 +3463,8 @@ export function AgentChat({
                   <PaneMeta
                     host={agent.host}
                     cache={agent.cache}
+                    // FORK: no machine name in the header (lib/fork-shape.ts `FORK_HEADER_HOST_ON`).
+                    hostInHeading={!FORK_HEADER_HOST_ON}
                     onOpenCache={() => setCacheSheetOpen(true)}
                     // The one descendant that takes its taps back from the surface under these lines.
                     className="pointer-events-auto self-baseline"

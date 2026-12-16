@@ -601,9 +601,16 @@ and the member's prompt binding refuses a dialog that changed. Pinned in `bridge
 Since 2026-11-30 every pane this install shows lives on the herdr-core member, so every dashboard row
 ended in the same `⊟ peiyudemac-mini…`. The operator asked for it gone. `FORK_ROW_HOST_ON` in
 `lib/fork-shape.ts` is off here; `agent-card.tsx` then passes `hostInHeading` to `PaneMeta`, which drops
-the host chip and keeps the cache reading. The pane header, the action sheets and the composer still name
-the machine, because those are the places a write needs its target. Pinned by
-`agent-card.fork-row-host.test.tsx`.
+the host chip and keeps the cache reading. The action sheets and the composer still name the machine,
+because those are the places a write needs its target. Pinned by `agent-card.fork-row-host.test.tsx`.
+
+## No machine name in a pane header (2026-12-16)
+
+The same `⊟ peiyudemac-mini…` then sat beside every pane's name in the phone header and in the large
+screen's title. The operator asked for it gone there too. `FORK_HEADER_HOST_ON` in `lib/fork-shape.ts` is
+off here; `agent-chat.tsx` passes `hostInHeading` to `PaneMeta` (the cache reading stays), and
+`wide-layout.tsx` gives `SpaceTitle` no machine. The action sheets and the composer keep their target.
+Pinned by `agent-chat.fork-header-host.test.tsx`.
 
 ## A push needs a live Access binding (2026-12-03)
 

@@ -122,6 +122,13 @@ export const FORK_PHONE_ROWS_ON: boolean = import.meta.env.MODE === "test";
 // header, the action sheets and the write surfaces still name the machine. Tests run with upstream's row.
 export const FORK_ROW_HOST_ON: boolean = import.meta.env.MODE === "test";
 
+// FORK: NO MACHINE NAME IN A PANE HEADER EITHER (2026-12-16). The same "⊟ peiyudemac-mini…" sat beside every
+// pane's name on the phone header and in the large screen's title, saying nothing a one-member install needs.
+// The operator asked for it gone. Off here, `agent-chat.tsx` passes `hostInHeading` to `PaneMeta` and
+// `wide-layout.tsx` gives `SpaceTitle` no machine; the cache reading keeps its place. The action sheets and
+// the write surfaces still name their target. Tests run with upstream's header.
+export const FORK_HEADER_HOST_ON: boolean = import.meta.env.MODE === "test";
+
 // FORK: NO "ADD A PANE" COLUMN AT THE END OF THE WIDE STRIP (2026-12-15). The large-screen layout ends its
 // strip of pane columns with a dashed "Add a pane" column, so a sideways scroll past the last pane opened a
 // column of empty space; the operator opens panes from the sidebar and asked for it gone. Off here, the strip

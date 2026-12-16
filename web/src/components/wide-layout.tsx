@@ -96,7 +96,7 @@ import { useShortcutMode } from "@/lib/shortcuts/state";
 import { SpaceActionsSheet } from "@/components/space-actions-sheet";
 import { useMuxDeclared } from "@/lib/mux-capability";
 import { setSidebarOpen, setSpaceStrip, spaceStrip, useSidebarOpen, useSpaceStrips } from "@/lib/wide-layout-store";
-import { FORK_WIDE_ADD_COLUMN_ON } from "@/lib/fork-shape";
+import { FORK_HEADER_HOST_ON, FORK_WIDE_ADD_COLUMN_ON } from "@/lib/fork-shape";
 
 // THE PANE SCREEN ON A LARGE SCREEN (ADR 0120). From 600px wide, and only on `pane/:paneId`, the
 // screen is a sidebar beside a strip of columns, after the niri window manager: each space keeps its
@@ -572,7 +572,8 @@ export function WideLayout({ widthClass, paneId, scope, agent, focused, fold = "
     const by = spaceSwipe(dx, dy);
     if (by !== null) moveSpace(by);
   });
-  const machine = isMultiHost(root.servers) && agent ? hostName(root.servers, agent.host) : undefined;
+  // FORK: no machine name in the title (lib/fork-shape.ts `FORK_HEADER_HOST_ON`).
+  const machine = FORK_HEADER_HOST_ON && isMultiHost(root.servers) && agent ? hostName(root.servers, agent.host) : undefined;
 
   // ── Rename space, from the Actions palette (ADR 0165) ──────────────────────────────────────
   // The space in view, renamed with the phone space strip's own sheet, on its rename view. Offered where the
