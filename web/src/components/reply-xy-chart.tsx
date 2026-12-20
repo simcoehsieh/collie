@@ -29,7 +29,7 @@ export function ReplyXYPlot({ chart }: { chart: ReplyXYChart }) {
     <div className="min-w-0 space-y-2 px-3 py-3">
       {chart.title && <p className="font-semibold">{chart.title}</p>}
       {chart.yTitle && <p className="text-xs text-muted-foreground">{chart.yTitle}</p>}
-      <div className="overflow-x-auto">
+      <div className="content-x-scroll overflow-x-auto">
         <svg role="img" aria-label={chart.title || "Mermaid XY"} aria-describedby={descriptionId} width={width} height={166} viewBox={`0 0 ${width} 166`} className="mx-auto block max-w-none font-content text-[11px] tabular-nums">
           <desc id={descriptionId}>{description}</desc>
           {ticks.map((tick, i) => (

@@ -23,6 +23,7 @@ import { TRIAGE_STATUS, worstTriage, type TriageKey } from "@/lib/triage";
 import { CrossfadeText } from "@/components/ui/crossfade-text";
 import { hostKey, tabKey } from "@/lib/hosts";
 import { tabCellTitle, type TabTitle } from "@/lib/pane-name";
+import { useTabNameFirst } from "@/lib/tab-name-first";
 import { statusLabel } from "@/lib/types";
 import type { AgentView, TabView, Launcher } from "@/lib/types";
 import { useMuxCapability, useMuxDeclared } from "@/lib/mux-capability";
@@ -271,6 +272,7 @@ export const TabStrip = memo(function TabStrip({
   bar = false,
 }: TabStripProps) {
   useLocale();
+  const tabFirst = useTabNameFirst();
   const look = useTabLook();
   const widthClass = useWidthClass();
   const step = STEP[widthClass];
@@ -476,7 +478,7 @@ export const TabStrip = memo(function TabStrip({
                 orderKey={t.tabId}
                 // The tab's number is its key (`prefix+1..9`): the tabs past the ninth have none.
                 target={wsTabs.indexOf(t) < 9 ? shortcutTarget("switch_tab", { index: wsTabs.indexOf(t) + 1 }) : undefined}
-                title={tabCellTitle(t.label, visibleInTab)}
+                title={tabCellTitle(t.label, visibleInTab, { tabNameFirst: tabFirst })}
                 fade={tabKey(host, t.tabId)}
                 active={selected === t.tabId}
                 // What's actually going on in there — blocked / ready / working / idle — instead of a

@@ -16,6 +16,7 @@ import { useLongPress } from "@/hooks/use-long-press";
 import { CrossfadeText } from "@/components/ui/crossfade-text";
 import { paneRowKey } from "@/lib/hosts";
 import { paneName } from "@/lib/pane-name";
+import { useTabNameFirst } from "@/lib/tab-name-first";
 import { paneOrdinals } from "@/lib/pane-ordinal";
 import { shownStatus } from "@/lib/triage";
 import type { AgentView } from "@/lib/types";
@@ -86,6 +87,7 @@ export const PaneStrip = memo(function PaneStrip({
   herd,
 }: PaneStripProps) {
   useLocale();
+  useTabNameFirst();
   const look = useTabLook();
   const phone = useWidthClass() === "compact";
   const [sheetPane, setSheetPane] = useState<AgentView | null>(null);

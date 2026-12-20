@@ -17,6 +17,7 @@ import { HISTORY_FIRST_PAGE, HISTORY_PAGE_SIZE, historyKey, rememberHistory, typ
 import { paneSessionLog, useMuxCapability } from "@/lib/mux-capability";
 import { panePath } from "@/lib/nav";
 import { givenName } from "@/lib/pane-name";
+import { useTabNameFirst } from "@/lib/tab-name-first";
 import { setStatus } from "@/lib/status";
 import { matchingIndexed, searchIndex, step, userTurnIndices } from "@/lib/transcript-search";
 import type { TranscriptEntry } from "@/lib/types";
@@ -65,6 +66,7 @@ export function HistoryRoute() {
   // `HistoryData`; React Router types a data-mode `useLoaderData()` as `unknown`.
   const loaded = useLoaderData() as HistoryData;
   useLocale();
+  useTabNameFirst();
   // FORK — the loader paints what this page last saw (`pending`) and fetches the FIRST page only
   // (HISTORY_FIRST_PAGE), so the tap lands on turns rather than on a busy bar. Both halves are
   // finished here, because this route opts out of revalidation and nothing else would: a pending

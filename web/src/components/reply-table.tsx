@@ -25,7 +25,7 @@ export function ReplyTable({ block, Cell }: { block: TableBlock; Cell: Component
   const styles = useMemo(() => columnStyles(block), [block]);
   return (
     <CopyableBlock text={block.source} className="w-fit max-w-full">
-      <div className="max-w-full overflow-x-auto rounded-md border border-border">
+      <div className="content-x-scroll max-w-full overflow-x-auto rounded-md border border-border">
         <table className="w-max border-collapse text-sm leading-relaxed">
           <thead className="border-b border-rule bg-muted">
             <tr>{block.header.map((cell, i) => (

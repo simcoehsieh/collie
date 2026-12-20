@@ -21,7 +21,7 @@ export function ReplyFigure({ text, lang, className }: { text: string; lang: str
         {chart && <ReplyXYPlot chart={chart} />}
         <details className="border-t border-border">
           <summary className="min-h-11 cursor-pointer content-center px-3 py-2 text-xs font-medium text-muted-foreground focus-visible:outline-ring">{t("files.view.source")}</summary>
-          <pre className="overflow-x-auto border-t border-border bg-muted/50 px-3 py-2 font-mono text-xs leading-relaxed"><code>{text}</code></pre>
+          <pre className="content-x-scroll overflow-x-auto border-t border-border bg-muted/50 px-3 py-2 font-mono text-xs leading-relaxed"><code>{text}</code></pre>
         </details>
       </figure>
     </CopyableBlock>

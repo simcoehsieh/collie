@@ -11,6 +11,17 @@ Version headings are upstream's — a fork entry records which upstream release 
 not a version of its own (`bin/collie version` reports upstream's number plus the commit, and that
 stays true).
 
+## On top of 1.33.1
+
+Merged upstream v1.33.1 (2026-12-20, with v1.32.3, v1.32.4 and v1.33.0 under it): 4 releases, 42 commits,
+5 conflicted files. Infra taken whole: sends to a slow-redrawing pane, Claude Code 2.1.350 slash commands
+under the warning banner, a branched Claude session keeping its tab's name, long messages to Antigravity
+as one paste, widened crew views per session, desktop scrollbars on wide tables and code, IPv6 port links,
+owner tokens (none minted here). UI capability taken: Tab name first (Settings, off by default); the fork's
+pane menu carries its Rename hint, and the fork's reply table, figure and chart join the desktop
+scrollbar (`content-x-scroll`). No restyle declined (the Rex icon never shows here). No fork patch
+dropped; no new fork gate.
+
 ## On top of 1.32.2
 
 Merged upstream v1.32.2 (2026-12-12, with v1.30.2, v1.31.0, v1.32.0 and v1.32.1 under it): 5 releases,

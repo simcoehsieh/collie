@@ -29,6 +29,7 @@ import { paneSignalPorts, paneSignalProgress, signalPercent } from "@/lib/pane-s
 import { paneRowKey, paneSpaceKey, tabKey } from "@/lib/hosts";
 import { paneCwdLine, paneName, panePlaceParts, soleTabName } from "@/lib/pane-name";
 import { canonicalAgent } from "@/lib/operator-scope";
+import { useTabNameFirst } from "@/lib/tab-name-first";
 import { statusLabel, statusLabelPast } from "@/lib/types";
 import type { AgentView } from "@/lib/types";
 import { useLocale } from "@/hooks/use-locale";
@@ -299,6 +300,7 @@ function AgentCardImpl({
   seenMark,
 }: AgentCardProps) {
   useLocale();
+  useTabNameFirst();
   // The read for this row's pane is out and has taken longer than the glide waits (lib/pane-opening.ts).
   const opening = useOpeningShown(glideKey);
   // Inert when `onHold` is undefined: every handler returns at once, the native context menu stays,
