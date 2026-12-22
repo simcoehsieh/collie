@@ -11,6 +11,15 @@ Version headings are upstream's — a fork entry records which upstream release 
 not a version of its own (`bin/collie version` reports upstream's number plus the commit, and that
 stays true).
 
+## On top of 1.33.2
+
+Merged upstream v1.33.2 (2026-12-22): 1 release, 14 commits, 3 conflicted files. Infra taken whole: Claude
+Code 2.1.346's Heads up notice without its star and the `◎` status pill, single-line sends with a curly left
+quote to Antigravity as one paste, full-size icons on the large-screen layout, loopback-only Rex ports left out,
+the pi-open-tui editor, the omp 19 model switcher. UI capability taken: PDF attachments; the fork's shared
+`configBody` publishes the list with `pdf` in it. The fork's effort-row notice gap (2.1.337) stays beside
+upstream's new pill row. No restyle in the release; no fork patch dropped; no new fork gate.
+
 ## On top of 1.33.1
 
 Merged upstream v1.33.1 (2026-12-20, with v1.32.3, v1.32.4 and v1.33.0 under it): 4 releases, 42 commits,

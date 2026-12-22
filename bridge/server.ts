@@ -256,7 +256,7 @@ import type { Push, PushMessage, PushSubscription } from "./push.ts";
 import { RefreshCoalescer } from "./refresh.ts";
 import { herdTagFor, selectView, type SessionRegistry, type SessionRuntime, widenedPanes } from "./sessions.ts";
 import type { Snooze } from "./snooze.ts";
-import { IMAGE_EXTS, TEXT_EXTS, TEXT_SNIFF_BYTES, uploadExt } from "./uploads.ts";
+import { IMAGE_EXTS, publishedTextTypes, TEXT_SNIFF_BYTES, uploadExt } from "./uploads.ts";
 import { compareSemver, type UpdateMonitor } from "./update.ts";
 import { readStagingLog } from "./staging-log.ts";
 import {
@@ -2883,7 +2883,7 @@ export function startServer(opts: {
       upload: {
         maxBytes: cfg.maxUploadBytes,
         imageTypes: [...IMAGE_EXTS],
-        textTypes: [...TEXT_EXTS, ...cfg.uploadExtraTypes],
+        textTypes: publishedTextTypes(cfg.uploadExtraTypes),
       },
       // Gated on the bridge being ABLE to serve a document, not merely on the hostnames being
       // named — see the field's own comment. FORK: and on agentry's own files still being on disk
@@ -11750,9 +11750,9 @@ function uploadLimitDetail(cfg: Config) {
 }
 
 // Save an uploaded attachment to a host file and return its absolute path. The client then
-// references that path in a message; Claude Code / Codex read images and text files by path (the
-// terminal can't take a pasted file over the socket). What may be written is `uploadExt`'s decision
-// — bytes for an image, name plus a binary veto for a text file — and the filename is
+// references that path in a message; the agent reads the file by path (the terminal can't take a
+// pasted file over the socket). What may be written is `uploadExt`'s decision — bytes for an image,
+// name plus signature for a PDF, name plus a binary veto for a text file — and the filename is
 // server-generated, so nothing the client sent becomes a path component.
 async function uploadPane(
   cfg: Config,
