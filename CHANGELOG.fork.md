@@ -11,6 +11,16 @@ Version headings are upstream's — a fork entry records which upstream release 
 not a version of its own (`bin/collie version` reports upstream's number plus the commit, and that
 stays true).
 
+## On top of 1.33.3
+
+Merged upstream v1.33.3 (2026-12-25): 1 release, 14 commits, 3 conflicted files. Infra taken whole: Claude
+Code 2.1.353's sign-in field and picker (`/login` from the phone), the survey card on a narrow pane, a draft
+taken over from the terminal sent once, a slash command by its other name, a list as tall as its pane. New
+here: the fork's send queue never takes a submit of the draft the box already holds, which it would have typed
+a second time (`composer.fork-same-draft-queue.test.tsx`). The fork's effort-row notice gap (2.1.337) stays
+beside upstream's cut gap items. No UI capability and no restyle in the release; no fork patch dropped; no new
+fork gate.
+
 ## On top of 1.33.2
 
 Merged upstream v1.33.2 (2026-12-22): 1 release, 14 commits, 3 conflicted files. Infra taken whole: Claude

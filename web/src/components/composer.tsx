@@ -85,8 +85,9 @@ import { SendOfferStrip } from "@/components/send-offer-strip";
 import { offerDraft, opensAsModal, SendOfferModal, type OfferDraft } from "@/components/send-offer-modal";
 import { HeldCard, drawnHeldRows, type HeldAction } from "@/components/composer-held";
 import { offerMode, overridePasses, type SendNote } from "@/lib/send-protocol";
+import { continuesTakenOver, isSameDraft } from "@/lib/same-draft";
 import { SecretField } from "@/components/secret-field";
-import { modeFor, noAnswerOutcome, sendText } from "@/lib/reply-action";
+import { modeFor, noAnswerOutcome, sendText, unansweredSubmit } from "@/lib/reply-action";
 import { viewRefusalKey, type ViewRequestNote } from "@/lib/agent-view/reader";
 import { fieldLocked, sendSlot, unreachable, type SendSlot } from "@/lib/send-slot";
 import { wayOut } from "@/lib/way-out";
@@ -1502,6 +1503,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // The send in flight is the one "Send past this screen" armed (not a commit tap's override): only its refusal
   // re-arms on the rows the bridge read now.
   const typeAnywaySendRef = useRef(false);
+  // What Take over last copied from the terminal (lib/same-draft.ts).
+  const takenOverRef = useRef<string | null>(null);
   const direct = useDirectTyping({
     paneKey: `${scopeId}\0${paneId}`,
     inputRef,
@@ -2267,6 +2270,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     if (effectiveRaw === null) return;
     const draft = effectiveRaw;
     direct.deactivateSilently();
+    takenOverRef.current = draft;
     updateInputFrom((prev) => (prev.trim() ? `${prev.trimEnd()}\n${draft}` : draft));
     setHandledKey(normalizeDraft(draft));
     setPreviewLatched(false);
@@ -2919,7 +2923,19 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       if (isDraft && !secret && resend === undefined && view === undefined && t.trim() !== "" && composeLine(draftAtSend, sentFrom.chips, isShell).trim() === t.trim() && !secretDraftRef.current && noEchoRef.current === null) {
         calm = startCalm(sentFrom, t, mode, seenUserUuids, sentAt);
       }
-      const res = await sendText(view === undefined ? base : { ...base, view });
+      const plainSend = mode === "send" && rowsHash === null && !capAck && !override && !secret && resend === undefined && view === undefined && when === undefined;
+      // The last tap submitted this text from the box and no answer came: this tap asks for that request again.
+      const unanswered = plainSend ? unansweredSubmit(base.held, t) : null;
+      // FORK: whether the request below is a submit of the box's own draft (1.33.3), which the queue never takes.
+      let submitted = unanswered !== null;
+      let res = await sendText(view === undefined ? (unanswered === null ? base : { ...base, mode: "submit", rowsHash: unanswered }) : { ...base, view });
+      // The box already holds this very text (Take over copies it to the phone and leaves the box as it is): the
+      // box is submitted as it stands, on the rows the refusal read, so the words go out once (2026-12-23). One
+      // more request of the SAME send: what the person typed since the tap is theirs, and the box settles once.
+      if (plainSend && unanswered === null && res.status === "answered" && res.reply.reason === "draft_present" && res.reply.rowsHash !== null && isSameDraft(t, res.reply, takenOverRef.current)) {
+        submitted = true;
+        res = await sendText({ ...base, mode: "submit", rowsHash: res.reply.rowsHash, held: null });
+      }
       if (res.status === "noAnswer") {
         // FORK: SAVED SENDS (lib/send-queue.ts). A plain text the LINK refused before the bridge saw
         // it (the front door's sign-in refusal: known unsent) goes to the queue, which sends it by
@@ -2927,8 +2943,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         // stays here, on upstream's path below: the draft and its request id are kept, so the next
         // tap cannot type it twice. That is upstream 1.22's fix for the bug the fork's review-hold
         // (252e18bc, 69452bb5) guarded against, and the queue keeps that hold for its own resends.
-        // Not an offer's request or a resend of a held row: those are the bridge's to answer.
-        const plain = resend === undefined && rowsHash === null && !capAck && (mode === "send" || mode === "command");
+        // Not an offer's request or a resend of a held row: those are the bridge's to answer. Nor a submit of
+        // the draft the box already holds: the queue would type those words again after a submit that may
+        // have landed. The box keeps the text, and the next tap repeats the submit under its own id.
+        const plain = !submitted && resend === undefined && rowsHash === null && !capAck && (mode === "send" || mode === "command");
         const failed = noAnswerOutcome(res);
         if (plain && failed.transport !== undefined && failed.possiblyDelivered !== true) {
           const kept = keepFailedSend(
@@ -3008,7 +3026,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       // A resend makes no offer: an offer would carry the row's text, which may be masked. A sign-in code
       // makes none either: an offer keeps the text for a later tap, and a code is never kept (the M102 review, A).
       const offered = reading.offers.length > 0 && resend === undefined && !secret;
-      setProtocolOffer(offered ? { text: t, isDraft, rowsHash: reply.rowsHash, offers: reading.offers, capAck: reading.cap !== null, draft: offerDraft(reply) } : null);
+      // A text that starts with the draft taken over from this box: Add would send the draft twice.
+      const offers = continuesTakenOver(t, reply, takenOverRef.current) ? reading.offers.filter((offer) => offer !== "append") : reading.offers;
+      setProtocolOffer(offered ? { text: t, isDraft, rowsHash: reply.rowsHash, offers, capAck: reading.cap !== null, draft: offerDraft(reply) } : null);
       // The revision the answer read: a Send again that waits for another send turns on once a later read differs.
       const refusal = { ...readingRefusal(reading), atRevision: (reply.surface ?? shownSurface).revision };
       // A screen Collie cannot read: the pane opens its card, with the person's Keys pad and "Type it

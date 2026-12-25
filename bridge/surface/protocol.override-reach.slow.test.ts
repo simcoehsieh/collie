@@ -61,12 +61,12 @@ describe("2. the harm cases: an override never answers a question (M102 spec 12)
   // 130 s (2026-11-30, nightly run 46436828006), past bun's limit; a share of a few seconds names the harness
   // that was slow and keeps one stall from costing a whole walk. Every fixture keeps the same checks, and the
   // tally below pins each share: a new capture changes its harness's numbers, and a new harness fails the
-  // coverage test until it gets a row. Measured 2026-12-21 with 798 dialogs, the same for every foreground.
-  // [passed, guarded] per harness; the sum is 309 and 489 upstream, 309 and 498 on this fork.
+  // coverage test until it gets a row. Measured 2026-12-21 with 804 dialogs, the same for every foreground.
+  // [passed, guarded] per harness; the sum is 309 and 495 upstream, 309 and 504 on this fork.
   const TALLY = {
     // FORK: agy +8 and claude +1 guarded: 9 of the fork's own 13 pane captures (agy menus and wizards, a resume picker).
     agy: [1, 21],
-    claude: [8, 250],
+    claude: [8, 256],
     codex: [5, 27],
     cursor: [0, 4],
     grok: [7, 21],
@@ -83,10 +83,10 @@ describe("2. the harm cases: an override never answers a question (M102 spec 12)
     for (const [, label] of dialogs) counted.set(label.harness, (counted.get(label.harness) ?? 0) + 1);
     const expected = new Map(Object.entries(TALLY).map(([harness, [passed, guarded]]) => [harness, passed + guarded]));
     expect(counted).toEqual(expected);
-    // FORK: upstream's 798 and the fork's 9 dialog captures.
-    expect(dialogs.length).toBe(807);
+    // FORK: upstream's 804 and the fork's 9 dialog captures.
+    expect(dialogs.length).toBe(813);
     expect(Object.values(TALLY).reduce((sum, [passed]) => sum + passed, 0)).toBe(309);
-    expect(Object.values(TALLY).reduce((sum, [, guarded]) => sum + guarded, 0)).toBe(498);
+    expect(Object.values(TALLY).reduce((sum, [, guarded]) => sum + guarded, 0)).toBe(504);
   });
 
   for (const foreground of [undefined, "unknown", "program"] as const) {
