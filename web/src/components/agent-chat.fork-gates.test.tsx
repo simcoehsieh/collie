@@ -75,12 +75,22 @@ it.each([false, true])("remembers the transcript default while missing journals 
   const open = () => renderChat({ agent, agents: [agent], inStrip });
   let readable = false;
   const requested = vi.fn();
-  server.use(http.get(/\/api\/pane\/[^/]+\/history/, ({ request }) => {
-    requested(new URL(request.url).searchParams.get("limit"));
-    return HttpResponse.json(readable
-      ? { paneId: agent.paneId, available: true, entries: fixtureTranscript, hasMore: false, total: fixtureTranscript.length, fileTruncated: false }
-      : { paneId: agent.paneId, available: false, reason: "no-log" });
-  }));
+  const history = vi.fn();
+  server.use(
+    http.get(/\/api\/pane\/[^/]+\/history/, ({ request }) => {
+      // The latest-reply card of a pane on its terminal reads a short page of its own; a thread's page is 60.
+      if (new URL(request.url).searchParams.get("limit") === "60") history();
+      return HttpResponse.json({ paneId: agent.paneId, available: false, reason: "no-log" });
+    }),
+    // The transcript reads the live window (hooks/use-live-transcript.ts), never a whole history page.
+    http.get(/\/api\/pane\/[^/]+\/chat/, () => {
+      requested();
+      return HttpResponse.json(readable
+        ? { paneId: agent.paneId, available: true, page: "live", gen: 7, rev: 1, head: fixtureTranscript.length, oldest: 1, hasOlder: false,
+            upserts: fixtureTranscript.map((entry, i) => Object.assign({}, entry, { seq: i + 1 })) }
+        : { paneId: agent.paneId, available: false, reason: "no-log" });
+    }),
+  );
   const user = userEvent.setup();
   const first = open();
   await user.click(screen.getByRole("button", { name: "Pane actions" }));
@@ -89,13 +99,14 @@ it.each([false, true])("remembers the transcript default while missing journals 
   expect(toggle).not.toBeChecked();
   await user.click(toggle);
   await user.keyboard("{Escape}");
-  await waitFor(() => expect(requested).toHaveBeenCalledWith("60"));
+  await waitFor(() => expect(requested).toHaveBeenCalled());
   expect(screen.getByRole("radio", { name: "Terminal" })).toBeChecked();
   first.unmount();
   __resetDashPrefs();
   readable = true;
   const next = open();
   await waitFor(() => expect(screen.getByRole("radio", { name: "Transcript" })).toBeChecked());
+  expect(history).not.toHaveBeenCalled();
   await user.click(screen.getByRole("radio", { name: "Terminal" }));
   next.unmount();
   open();

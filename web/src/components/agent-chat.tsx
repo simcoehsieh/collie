@@ -50,6 +50,7 @@ import { useHandover, useHeldBody } from "@/hooks/use-handover";
 import { isScrollbarPress } from "@/hooks/use-long-press";
 import { useLatestReply } from "@/hooks/use-latest-reply";
 import { PaneTranscriptContent } from "@/components/pane-transcript";
+import { useLiveTranscript } from "@/hooks/use-live-transcript";
 import { usePaneTranscript } from "@/hooks/use-pane-transcript";
 import { ViewToggle } from "@/components/view-toggle";
 import { useComposerOffscreenWatch } from "@/hooks/use-composer-offscreen";
@@ -1672,6 +1673,10 @@ export function AgentChat({
   // still on a pane.
   const switchSheetOpen = drawer === "paneMenu" || drawer === "display";
   const warming = historyAvailable && switchSheetOpen;
+  // FORK: the fork's own transcript (below, "CHAT MODE") reads this same window. Asked for by the view the
+  // person chose and not by what is on screen, so a dialog that takes the mirror back leaves the thread warm.
+  const transcriptDefault = dash.prefs.transcriptFirst === true && !chatChosen && !Object.hasOwn(prefs.paneView ?? {}, paneKey);
+  const transcriptFeed = historyAvailable && !isShell && (transcriptDefault || paneViewFor(prefs, paneKey, true) === "transcript");
   // `savedCopy`: when the loaders drew the mirror from the saved copy, an empty Chat window reads its
   // own saved copy at once rather than waiting for its read to fail (M46 pass 3).
   const chatFeed = useChatWindow({
@@ -1679,7 +1684,7 @@ export function AgentChat({
     scope,
     instance: agent?.instance,
     // The agent view reads the same window for the agent's text answer (no fetch of its own).
-    enabled: chatFetch || warming || (agentView.showing && historyAvailable),
+    enabled: chatFetch || warming || transcriptFeed || (agentView.showing && historyAvailable),
     savedCopy: stale,
   });
   const chatStatus = chatFeed.window.status;
@@ -1899,11 +1904,16 @@ export function AgentChat({
   const transcriptOffered = historyAvailable && !isShell && !chatBody;
   const chosenView = paneViewFor(prefs, paneKey, transcriptOffered);
   // A saved pane choice comes first. With the device default on, keep drawing the terminal until
-  // this pane's own history read returns text. That same read feeds the transcript once it opens.
-  const autoTranscript = dash.prefs.transcriptFirst === true && !chatChosen && !Object.hasOwn(prefs.paneView ?? {}, paneKey);
+  // this pane's own window returns text. That same window feeds the transcript once it opens.
+  const autoTranscript = transcriptDefault;
   const readTranscript = transcriptOffered && (chosenView === "transcript" || autoTranscript) &&
     !dialogPresent && !findOpen && !screenForced && !agentView.showing;
-  const transcript = usePaneTranscript({ paneId, scope, instance: agent?.instance, enabled: readTranscript, mirrorText: readTranscript ? display : "" });
+  // The live window is the thread (hooks/use-live-transcript.ts). `/history` is read only from a machine
+  // whose Collie has no chat route.
+  const historyThread = readTranscript && chatStatus.kind === "stale";
+  const savedThread = usePaneTranscript({ paneId, scope, instance: agent?.instance, enabled: historyThread, mirrorText: historyThread ? display : "" });
+  const liveThread = useLiveTranscript(chatFeed);
+  const transcript = historyThread ? savedThread : liveThread;
   const transcriptMode = readTranscript && (chosenView === "transcript" || (!transcript.unavailable && transcript.entries.length > 0));
 
   // The desktop pane has no tab strip. Place the same control in its focused header.
@@ -4057,6 +4067,8 @@ export function AgentChat({
                   agent={agent?.agent}
                   working={agent?.status === "working"}
                   transcript={transcript}
+                  live={chatFeed.window}
+                  onSentLine={() => listRef.current?.scrollToBottom()}
                   lastSeenAt={agent?.lastSeenAt}
                   onShowTerminal={() => setPaneView(paneKey, "terminal")}
                   // FORK: a card under a turn opens the artifact route (lib/artifacts.ts).

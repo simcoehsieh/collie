@@ -13,6 +13,11 @@ stays true).
 
 ## On top of 1.33.3
 
+- A message you send stands in the transcript at the tap, and the thread follows the agent while it works. The
+  transcript read the whole history page once the mirror had held still, so nothing new showed until the turn
+  ended. It now reads the live chat window (`hooks/use-live-transcript.ts`) and draws the composer's pending line
+  and the agent's queue. `/history` stays for a machine with no chat route. Turns are memoised.
+
 Merged upstream v1.33.3 (2026-12-25): 1 release, 14 commits, 3 conflicted files. Infra taken whole: Claude
 Code 2.1.353's sign-in field and picker (`/login` from the phone), the survey card on a narrow pane, a draft
 taken over from the terminal sent once, a slash command by its other name, a list as tall as its pane. New

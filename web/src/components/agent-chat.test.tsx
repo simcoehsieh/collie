@@ -43,6 +43,7 @@ vi.mock("@/lib/chat-gate", async (importOriginal) => ({
 
 import { server } from "@/test/setup";
 import { __resetBeltIntents, queueBeltIntent, takeBeltIntent } from "@/lib/belt-intent";
+import { __resetPending } from "@/lib/durable-pending";
 import { paneScopeKey } from "@/lib/scope";
 import { __forgetTabPaneMemory, rememberTabPane } from "@/lib/tab-pane-memory";
 import { clearStatus, setStatus, useStatus } from "@/lib/status";
@@ -3849,6 +3850,7 @@ describe("AgentChat — chat mode", () => {
   // device whose standing body is the terminal — the fork's production default (lib/pane-view.ts).
   // Tests run with upstream's Chat default, so say which body this device chose.
   beforeEach(() => {
+    __resetPending();
     localStorage.setItem("collie:dash-prefs:v1", JSON.stringify({ paneView: "terminal" }));
     __resetDashPrefs();
   });
@@ -3886,6 +3888,29 @@ describe("AgentChat — chat mode", () => {
     await user.click(await screen.findByRole("button", { name: /show the terminal/i }));
     await waitFor(() => expect(mirror()).not.toBeNull());
     expect(mirror()).toHaveTextContent("recent pane output");
+  });
+
+  // 2026-12-27: the box emptied at the tap and the words were nowhere on the phone until the agent's
+  // turn ended, because the thread was read again only once the mirror had held still.
+  it("shows the message at the tap, before the send is answered, while the agent works", async () => {
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    server.use(
+      http.post("/api/send", async () => {
+        await held;
+        return HttpResponse.json({ error: "test over" }, { status: 500 });
+      }),
+    );
+    const user = userEvent.setup();
+    pinTranscriptView();
+    const agent = { ...sessionAgent(), status: "working" as const };
+    renderChat({ agent, agents: [agent] });
+    await screen.findByText("what changed today?");
+    await user.type(screen.getByRole("textbox"), "measure the slow part");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue(""));
+    expect(document.querySelector('[data-slot="transcript-pending"]')).toHaveTextContent("measure the slow part");
+    answer();
   });
 
   it("the switch remembers the choice per pane and per device", async () => {

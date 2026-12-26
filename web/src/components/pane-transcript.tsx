@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpToLine,
   ArrowRightLeft,
@@ -15,15 +15,18 @@ import {
   X,
 } from "lucide-react";
 
+import { PendingTurn } from "@/components/chat-cards";
 import { TodoCard } from "@/components/todo-card";
 import { TranscriptView } from "@/components/transcript-view";
 import { usePaneTranscript, type PaneTranscriptState } from "@/hooks/use-pane-transcript";
+import { useSentLines, useTurnWindow } from "@/hooks/use-live-transcript";
 import { useLocale } from "@/hooks/use-locale";
 import { fetchPaneDiff } from "@/lib/api";
 import { awayFacts, factsAreEmpty, isAway, type AwayFacts } from "@/lib/away";
 import { timeAgoShort } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import type { Scope } from "@/lib/scope";
+import type { ChatWindow } from "@/lib/chat-window";
+import { paneScopeKey, type Scope } from "@/lib/scope";
 import type { ToolKind } from "@/lib/tool-kind";
 import type { ArtifactView, TodoItem, TranscriptEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -44,9 +47,9 @@ import { artifactsForPane, attachArtifactsToTurns, useArtifacts } from "@/lib/ar
 //  • A dialog OWNS the keyboard, so the mirror takes the screen back automatically whenever one is
 //    up — the parent forces it, because answering a prompt means seeing the prompt (agent-chat.tsx).
 //  • Find searches the mirror, so opening find forces the mirror too.
-//  • A STREAMING turn is invisible here, because the harness has not flushed its JSONL yet. Rather
-//    than pretend otherwise, a working pane carries one line saying the live view is in Terminal.
-//    That sentence is the honest version of a limitation, not a feature request.
+//  • A STREAMING message is invisible here, because the harness writes its JSONL one finished message
+//    at a time. Rather than pretend otherwise, a working pane carries one line saying the live view is
+//    in Terminal. Every finished step does arrive while the agent works (hooks/use-live-transcript.ts).
 //
 // RENDER WINDOWING is `routes/history.tsx`'s, in miniature and for the same measured reason: the
 // whole page is in memory but 1425 turns is ~17k DOM nodes, so a window of the newest turns is what
@@ -227,29 +230,40 @@ export function PaneTranscript({ mirrorText, ...props }: PaneTranscriptProps & {
 }
 
 export function PaneTranscriptContent({
-  paneId, scope, agent, working, lastSeenAt, onShowTerminal, onOpenArtifact, transcript,
-}: PaneTranscriptProps & { transcript: PaneTranscriptState }) {
+  paneId, scope, agent, working, lastSeenAt, onShowTerminal, onOpenArtifact, transcript, live, onSentLine,
+}: PaneTranscriptProps & {
+  transcript: PaneTranscriptState;
+  /** The live window's queue: what the person sent that the agent has not started on. */
+  live?: Pick<ChatWindow, "queued" | "queuedSends">;
+  /** A line the person just sent stands at the end of the thread: bring the reader there. */
+  onSentLine?: () => void;
+}) {
   useLocale();
   const { entries, hasMore, loading, loadOlder, ready, unavailable } = transcript;
+  const { shown, more, grow: growShown } = useTurnWindow(entries, INITIAL_RENDER, RENDER_STEP);
 
-  const [renderCount, setRenderCount] = useState(INITIAL_RENDER);
-  // A different pane starts its window again — this component is not keyed by pane, the route is.
-  useEffect(() => setRenderCount(INITIAL_RENDER), [paneId]);
-  const shown = useMemo(
-    () => (renderCount >= entries.length ? entries : entries.slice(entries.length - renderCount)),
-    [entries, renderCount],
-  );
+  // THE PERSON'S OWN MESSAGE, AT THE TAP. The composer empties its box at once, so without this line the
+  // words are nowhere on the phone until the agent's log has them (hooks/use-live-transcript.ts).
+  const lines = useSentLines(paneScopeKey(scope, paneId), entries, live);
+  const sentCount = lines.length;
+  const heldCount = useRef(sentCount);
+  const sentLine = useRef(onSentLine);
+  sentLine.current = onSentLine;
+  useLayoutEffect(() => {
+    if (sentCount > heldCount.current) sentLine.current?.();
+    heldCount.current = sentCount;
+  }, [sentCount]);
+
   // FORK: the artifacts this pane's turns made, under the turn that made each (lib/artifacts.ts).
   const { artifacts: library } = useArtifacts(scope);
   const artifactsByTurn = useMemo(
     () => attachArtifactsToTurns(shown, artifactsForPane(library, paneId)),
     [shown, library, paneId],
   );
-  const allRendered = renderCount >= entries.length;
 
   const grow = () => {
-    if (!allRendered) {
-      setRenderCount((c) => Math.min(c + RENDER_STEP, entries.length));
+    if (more) {
+      growShown();
       return;
     }
     if (hasMore) loadOlder();
@@ -276,7 +290,7 @@ export function PaneTranscriptContent({
   );
   const showAway = facts !== null && !factsAreEmpty(facts);
 
-  if (ready && (unavailable || entries.length === 0)) {
+  if (ready && lines.length === 0 && (unavailable || entries.length === 0)) {
     return (
       <div className="py-12 text-center text-sm leading-relaxed text-muted-foreground">
         {t("chat.transcript.empty")}
@@ -295,7 +309,7 @@ export function PaneTranscriptContent({
 
   return (
     <div data-slot="pane-transcript">
-      {(!allRendered || hasMore) && (
+      {(more || hasMore) && (
         <button
           type="button"
           onClick={grow}
@@ -329,8 +343,13 @@ export function PaneTranscriptContent({
         artifacts={artifactsByTurn}
         onOpenArtifact={onOpenArtifact}
       />
+      {lines.map((line) => (
+        <div key={line.key} data-slot="transcript-pending" className="mt-3">
+          <PendingTurn text={line.text} state={line.state} at={line.at} />
+        </div>
+      ))}
       {/* ── THE WAY ACROSS, AND THE LIMIT IT ADMITS ────────────────────────────
-          A turn that is still streaming has not been written to the harness's JSONL yet, so it
+          A message that is still streaming has not been written to the harness's JSONL yet, so it
           cannot be here — and a thread that simply stops while the agent is plainly busy reads as a
           bug. That is the `working` copy.
 

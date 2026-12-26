@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useCallback, useState } from "react";
 import {
   ArrowRightLeft,
   Brain,
@@ -385,8 +385,13 @@ function HiddenTools({ count, onShow }: { count: number; onShow: () => void }) {
  *
  * Split out of the map so the hiding lives in one place: `Turn` keeps its whole job, which is
  * drawing whatever parts it is handed, and knows nothing about the setting.
+ *
+ * FORK: memoised. The pane's transcript follows a working agent, so its parent re-renders with every
+ * poll, and each render parsed the markdown of every turn again. A turn that did not move keeps its
+ * identity (lib/chat-window.ts `upsert`), so only a new or changed one is drawn. It reads the locale
+ * itself, because a memoised child does not follow its parent's subscription.
  */
-function TurnBody({
+const TurnBody = memo(function TurnBody({
   entry,
   agent,
   showHeader,
@@ -406,8 +411,10 @@ function TurnBody({
   working?: boolean;
   drawTools: boolean;
   drawCompactions: boolean;
-  onShowTools: () => void;
+  /** Stable, and handed the turn's uuid, so it never breaks the memo. */
+  onShowTools: (uuid: string) => void;
 }) {
+  useLocale();
   if (drawTools) {
     return (
       <Turn
@@ -425,7 +432,7 @@ function TurnBody({
   // A turn that was NOTHING but tool calls has no header worth keeping either — drawing the speaker
   // and the time above a single "3 steps" line puts more chrome on screen than the thing it hides.
   if (trimmed.parts.length === 0) {
-    return hidden === 0 ? null : <HiddenTools count={hidden} onShow={onShowTools} />;
+    return hidden === 0 ? null : <HiddenTools count={hidden} onShow={() => onShowTools(entry.uuid)} />;
   }
   return (
     <>
@@ -438,10 +445,10 @@ function TurnBody({
         working={working}
         drawCompactions={drawCompactions}
       />
-      {hidden > 0 && <HiddenTools count={hidden} onShow={onShowTools} />}
+      {hidden > 0 && <HiddenTools count={hidden} onShow={() => onShowTools(entry.uuid)} />}
     </>
   );
-}
+});
 
 export function TranscriptView({
   entries,
@@ -484,6 +491,7 @@ export function TranscriptView({
   // Turns whose steps the reader asked to see again, by uuid. Per view and never persisted: the
   // setting is the standing answer, this is "show me this one".
   const [shown, setShown] = useState<Record<string, true>>({});
+  const showTools = useCallback((uuid: string) => setShown((s) => ({ ...s, [uuid]: true })), []);
   // A FIND ALWAYS WINS. Tool output is where a command lives, so a search that matched inside one
   // and then drew nothing would be a silent wrong answer — the worst kind. While a query is on
   // screen every part is drawn, whatever the setting says.
@@ -534,7 +542,7 @@ export function TranscriptView({
                   working={working}
                   drawTools={drawTools || shown[entry.uuid] === true}
                   drawCompactions={drawCompactions}
-                  onShowTools={() => setShown((s) => ({ ...s, [entry.uuid]: true }))}
+                  onShowTools={showTools}
                 />
               </TurnNoteHandle>
             ) : (
@@ -547,7 +555,7 @@ export function TranscriptView({
                 working={working}
                 drawTools={drawTools || shown[entry.uuid] === true}
                 drawCompactions={drawCompactions}
-                onShowTools={() => setShown((s) => ({ ...s, [entry.uuid]: true }))}
+                onShowTools={showTools}
               />
             )}
             {/* FORK: what this turn MADE — the artifacts registered while it was the latest turn
