@@ -4226,6 +4226,7 @@ export function startServer(opts: {
     // FORK: how long the RUNTIME will hold a connection on which nothing moves. Written down rather
     // than inherited — Bun's default is 10 s, which silently killed the SSE feed for a day (the
     // whole argument, and why 150, is on `IDLE_TIMEOUT_S` in bridge/events.ts).
+    // It also covers upstream's 1.34.0 floor of 30 s: a slow send may take MUTATION_TIMEOUT_MS, 20 s (#976).
     idleTimeout: IDLE_TIMEOUT_S,
     // When TLS is present the handshake itself is the first factor: an unpinned or absent client
     // certificate never reaches `fetch` at all, so nothing below has to defend against it.

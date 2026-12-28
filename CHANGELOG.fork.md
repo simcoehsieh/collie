@@ -11,6 +11,15 @@ Version headings are upstream's — a fork entry records which upstream release 
 not a version of its own (`bin/collie version` reports upstream's number plus the commit, and that
 stays true).
 
+## On top of 1.34.0
+
+Merged upstream v1.34.0 (2026-12-29): 1 release, 57 commits, 3 conflicted files. Infra taken whole: Claude Code
+2.1.358's question dialogs (tabs, pick-many, review) and the auto mode setup offer have their cards, a dialog notice
+goes with its dialog, a still pane is parsed once, a closed pane's beacon is read once, sends on an overloaded
+machine wait for late reads, subagent reports draw as notes. The fork keeps its own `idleTimeout` (`IDLE_TIMEOUT_S`,
+150 s), which covers upstream's new 30 s. The blind-road tally is upstream's 824 dialogs and the fork's 9. No UI
+capability and no restyle in the release; no fork patch dropped; no new fork gate.
+
 ## On top of 1.33.3
 
 - A message you send stands in the transcript at the tap, and the thread follows the agent while it works. The
